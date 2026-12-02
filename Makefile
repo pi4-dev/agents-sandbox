@@ -70,6 +70,13 @@ opencode: ## opencode with a private server (as-opencode); e.g. ARGS='run "Expla
 	$(call running,as-opencode,opencode)
 	$(COMPOSE) exec as-opencode opencode $(ARGS)
 
+bridge-login: ## Log the bridge (as-claude-bridge) in again: Claude Code, then /login (or /logout first)
+	mkdir -p claude-bridge/home/.claude
+	$(COMPOSE) run --rm -it as-claude-bridge claude
+	@if [ -n "$$($(COMPOSE) ps -q --status running as-claude-bridge)" ]; then \
+	  $(COMPOSE) restart as-claude-bridge; \
+	else echo "make: as-claude-bridge is not running; start it with make up (profile bridge)"; fi
+
 shell: ## Shell in a container: make shell S=as-claude-main
 	@[ -n "$(S)" ] || { echo "make: name the service, e.g. make shell S=as-claude-main" >&2; exit 1; }
 	$(COMPOSE) exec $(S) sh -c 'command -v bash >/dev/null && exec bash || exec sh'
@@ -86,4 +93,4 @@ test: ## Static checks of CI: shellcheck (if installed), secrets, env examples, 
 	tests/compose/validate.sh
 	python3 -m json.tool claude-main/policy/managed-settings.json >/dev/null
 
-.PHONY: help setup check up down restart ps logs squid-reload claude qwen opencode shell test
+.PHONY: help setup check up down restart ps logs squid-reload claude qwen opencode bridge-login shell test

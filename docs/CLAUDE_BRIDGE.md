@@ -51,6 +51,8 @@ writes only to its home, its workspace and `/tmp`.
      ```bash
      docker compose run --rm -it as-claude-bridge claude
      ```
+     or `make bridge-login`, which runs the same command and then restarts the
+     bridge if it is running. It also logs the bridge in again: `/logout`, then `/login`.
    - a long-lived token: run `claude setup-token`, then put the token into
      `claude-bridge/claude-bridge.env` as `CLAUDE_CODE_OAUTH_TOKEN=…`.
 4. **Start and check:**
