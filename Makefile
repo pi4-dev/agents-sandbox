@@ -10,7 +10,7 @@ COMPOSE := docker compose
 DIRS := claude-main/data/workspace claude-main/data/claude-home/.claude \
         claude-bridge/workspace claude-bridge/home/.claude \
         claude-qwen/data/workspace claude-qwen/data/claude-home/.claude \
-        opencode/data/workspace opencode/data/home/.config/opencode \
+        opencode/data/workspace opencode/data/home/.config/opencode opencode/data/home/.cache/bun-tmp \
         hermes/data hermes/workspace zenoh/logs dns/logs ingress/logs llm-gw/logs litellm/logs \
         headroom/data
 

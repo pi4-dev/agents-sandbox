@@ -422,6 +422,8 @@ check(oce.get("OPENCODE_LITELLM_KEY") and env["as-litellm-keys"].get("OPENCODE_L
       "as-litellm-keys: registers the opencode key (profile opencode)")
 check(oce.get("ZENOH_USER") == "opencode" and oce.get("ZENOH_PASSWORD_OPENCODE"), "as-opencode: on the bus as opencode")
 check(oce.get("NODE_EXTRA_CA_CERTS") == "/usr/local/share/ca-certificates/proxy-ca.crt", "as-opencode: trusts the proxy CA")
+check(oce.get("BUN_TMPDIR", "").startswith("/home/node/") and not any("exec" in str(x).split(",") for x in (oc.get("tmpfs") or [])),
+      "as-opencode: Bun unpacks its native library under /home/node (BUN_TMPDIR), /tmp stays noexec")
 check(oc.get("build", {}).get("context", "").endswith("/opencode") and oc.get("image") == "agents-sandbox/opencode"
       and re.fullmatch(r"\d+\.\d+\.\d+", str(oc.get("build", {}).get("args", {}).get("OPENCODE_VERSION", ""))),
       "as-opencode: its own image, opencode pinned (OPENCODE_VERSION)")

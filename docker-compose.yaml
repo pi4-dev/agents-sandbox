@@ -740,6 +740,11 @@ services:
       # message bus (as-zenoh); the password is ZENOH_PASSWORD_OPENCODE in its env file
       ZENOH_CONNECT: tcp/zenoh.as.internal:7447
       ZENOH_USER: opencode
+      # opencode is a Bun binary: it unpacks its native TUI library (OpenTUI) into the temp
+      # directory and dlopen()s it, which /tmp (tmpfs, noexec) refuses ("failed to map
+      # segment"). Bun alone uses this directory; /tmp stays noexec for everything else.
+      # /home/node is a bind mount and already allows exec, so nothing is widened.
+      BUN_TMPDIR: /home/node/.cache/bun-tmp
     volumes:
       - ./opencode/data/workspace:/workspace
       - ./opencode/data/home:/home/node                  # sessions, database, logs survive restarts
