@@ -255,8 +255,9 @@ got=$(bumped https://api.openai.com/v1/responses)
 check "Codex -> api.openai.com -> 403 (got $got)" test "$got" = 403
 got=$(bumped https://chatgpt.com/backend-api/codex/responses)
 check "Codex -> chatgpt.com (ChatGPT login, remote control) -> 403 (got $got)" test "$got" = 403
-got=$(bumped https://raw.githubusercontent.com/openai/codex/main/announcement_tip.toml)
-check "Codex -> its announcement tips (raw.githubusercontent.com/openai) -> 403 (got $got)" test "$got" = 403
+# its announcement tips (raw.githubusercontent.com/openai/...): a path_domains host, whose
+# tunnel Squid opens and then fails upstream here (no DNS: 503) before the path decides;
+# the path is refused in tests/squid/run-acl-tests.sh
 gwlog=$(cat llm-gw/logs/access.log 2>/dev/null || true)
 check "llm-gw/logs/access.log has Hermes' /v1/models (200)" \
   grep -qE '"uri":"/v1/models".*"status":200' <<<"$gwlog"
