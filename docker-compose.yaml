@@ -7,8 +7,8 @@ name: agents-sandbox
 # (as-squid, as-dns, as-ingress, as-litellm, its database and keys job, as-llm-gw).
 #   claude   as-claude-main        qwen     as-claude-qwen       hermes  as-hermes
 #   bridge   as-claude-bridge      headroom as-headroom          webui   as-open-webui
-#   debug    as-netshoot           opencode as-opencode
-#   (as-zenoh runs with claude, qwen, hermes or opencode)
+#   debug    as-netshoot           opencode as-opencode         codex   as-codex
+#   (as-zenoh runs with claude, qwen, hermes, opencode or codex)
 # Each agent's firewall sidecar has the agent's profile. Set profiles in .env, not with
 # --profile: as-litellm, as-litellm-keys and as-llm-gw read them from COMPOSE_PROFILES.
 
@@ -288,11 +288,12 @@ services:
       - open-webui/open-webui.env
       - claude-qwen/claude-qwen.env
       - opencode/opencode.env
+      - codex/codex.env
     environment:
       LITELLM_URL: http://as-litellm:4000
       # alias in LiteLLM = env variable holding the key
       # alias=VARIABLE@profile: registered only while that profile is active
-      LITELLM_CLIENT_KEYS: "hermes=LITELLM_API_KEY@hermes open-webui=OPENAI_API_KEY@webui claude-qwen=ANTHROPIC_AUTH_TOKEN@qwen opencode=OPENCODE_LITELLM_KEY@opencode"
+      LITELLM_CLIENT_KEYS: "hermes=LITELLM_API_KEY@hermes open-webui=OPENAI_API_KEY@webui claude-qwen=ANTHROPIC_AUTH_TOKEN@qwen opencode=OPENCODE_LITELLM_KEY@opencode codex=CODEX_LITELLM_KEY@codex"
       AS_PROFILES: *as-profiles
     volumes:
       - ./litellm/litellm-keys.py:/scripts/litellm-keys.py:ro
@@ -411,7 +412,7 @@ services:
   as-zenoh:
     image: eclipse/zenoh:${ZENOH_VERSION:-1.10.2}
     container_name: as-zenoh
-    profiles: [claude, qwen, hermes, opencode]
+    profiles: [claude, qwen, hermes, opencode, codex]
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/etc/zenoh/run.sh"]
     env_file:
@@ -757,6 +758,76 @@ services:
         bind:
           create_host_path: false
       - ./opencode/AGENTS.md:/home/node/.config/opencode/AGENTS.md:ro
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    command: ["sh", "-c", "trap 'exit 0' TERM INT; sleep infinity & wait"]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+  # Codex (OpenAI's coding agent CLI) on a model of LiteLLM, like opencode: LiteLLM only
+  # through as-llm-gw (Responses API) with its own key (alias codex), the web through Squid,
+  # on the bus. No OpenAI or ChatGPT login.
+  as-codex-net:
+    <<: *fw-sidecar
+    container_name: as-codex-net
+    profiles: [codex]
+    hostname: codex
+    environment:
+      <<: *fw-env
+      ALLOW_IN: >-
+        any::netshoot.as.internal
+      ALLOW_OUT: >-
+        tcp:llm.as.internal:4000
+        tcp:zenoh.as.internal:7447
+      FW_LOG: 1
+    volumes:
+      - ./fw/fw.sh:/fw.sh:ro
+    networks:
+      as-net-blind:
+        aliases: [codex.as.internal]
+
+  as-codex:
+    <<: *agent-hardening
+    build:
+      context: ./codex
+      additional_contexts:
+        ssl: ./ssl
+      args:
+        CODEX_VERSION: ${CODEX_VERSION:-0.177.4}
+        ZENOH_VERSION: ${ZENOH_VERSION:-1.10.2}
+    # the proxy CA is baked in: build on every `up` (cached, quick) so a new CA reaches it
+    image: agents-sandbox/codex
+    pull_policy: build
+    container_name: as-codex
+    profiles: [codex]
+    network_mode: service:as-codex-net
+    depends_on:
+      as-codex-net: { condition: service_healthy }
+      as-llm-gw: { condition: service_started }
+      as-litellm-keys: { condition: service_completed_successfully }
+    env_file:
+      - proxy.env
+      - codex/codex.env                      # CODEX_LITELLM_KEY: its LiteLLM key
+    environment:
+      # message bus (as-zenoh); the password is ZENOH_PASSWORD_CODEX in its env file
+      ZENOH_CONNECT: tcp/zenoh.as.internal:7447
+      ZENOH_USER: codex
+      CODEX_HOME: /home/node/.codex
+    volumes:
+      - ./codex/data/workspace:/workspace
+      - ./codex/data/home:/home/node                     # sessions, history, logs survive restarts
+      # system configuration (codex/config.toml.example): model, no approvals or update check
+      - type: bind
+        source: ./codex/config.toml
+        target: /etc/codex/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      # requirements (tracked): the only provider is LiteLLM through as-llm-gw, no web
+      # search, no remote control; user and project configuration cannot break them
+      - ./codex/requirements.toml:/etc/codex/requirements.toml:ro
+      - ./codex/AGENTS.md:/home/node/.codex/AGENTS.md:ro
     stdin_open: true
     tty: true
     restart: unless-stopped

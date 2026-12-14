@@ -1,0 +1,31 @@
+# Codex (as-codex): system configuration. ./gen-secrets.sh copies this file to
+# codex/config.toml (yours, git-ignored); Compose mounts that copy read-only at
+# /etc/codex/config.toml. These are defaults: the agent's own ~/.codex/config.toml could
+# change them, but codex/requirements.toml (read-only too) keeps it on the LiteLLM provider
+# and without web search, whatever it sets (README, "Codex").
+#
+# Set the model: CHANGE_ME_CODEX_MODEL becomes a model_name from litellm/models/*.yaml
+# (one whose server offers the Responses API, /v1/responses; README, "Codex"), and
+# model_context_window that model's real context window (Codex does not know the model).
+# Then: docker compose up -d --force-recreate as-codex
+
+model_provider = "litellm"
+model = "CHANGE_ME_CODEX_MODEL"
+model_context_window = 131072
+
+# the container is the boundary (like the Claude agents with --dangerously-skip-permissions):
+# no approvals, no Codex sandbox (its bubblewrap/Landlock sandbox needs what the container
+# does not grant)
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+
+# nothing of its own on the network: no web search, no update check, no usage analytics, no
+# feedback upload. Squid blocks these hosts anyway.
+web_search = "disabled"
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false

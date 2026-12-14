@@ -20,6 +20,7 @@ ssl/squid-ca.*
 claude-main/data/
 claude-qwen/data/
 opencode/data/
+codex/data/
 claude-bridge/home/
 claude-bridge/workspace/
 hermes/data/
@@ -49,6 +50,7 @@ squid/conf/*
 hermes/config.yaml
 hermes/SOUL.md
 opencode/opencode.jsonc
+codex/config.toml
 # your additions to as-dns (dns/Corefile imports them)
 dns/local.d/*.conf
 

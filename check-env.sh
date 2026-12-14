@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-SERVICE_ENVS=(claude-main/claude claude-bridge/claude-bridge hermes/hermes litellm/litellm litellm/litellm-db open-webui/open-webui zenoh/zenoh claude-qwen/claude-qwen headroom/headroom opencode/opencode)
+SERVICE_ENVS=(claude-main/claude claude-bridge/claude-bridge hermes/hermes litellm/litellm litellm/litellm-db open-webui/open-webui zenoh/zenoh claude-qwen/claude-qwen headroom/headroom opencode/opencode codex/codex)
 
 if [ "${1:-}" = --examples ]; then mode=examples sfx=.example; else mode=local sfx=; fi
 fail=0
@@ -42,7 +42,7 @@ for f in "${envs[@]}"; do
 done
 
 # --- profiles: COMPOSE_PROFILES (shell over .env, as Compose reads it) ---
-KNOWN_PROFILES="claude qwen hermes bridge headroom webui opencode debug"
+KNOWN_PROFILES="claude qwen hermes bridge headroom webui opencode codex debug"
 profiles=
 if [ $mode = local ] && [ -f .env ]; then
   if [ -n "${COMPOSE_PROFILES+set}" ]; then profiles=$COMPOSE_PROFILES; else profiles=$(get .env COMPOSE_PROFILES); fi
@@ -61,6 +61,7 @@ scan() { # scan <file> <allow CHANGE_ME_*: yes|no>
   while IFS=: read -r n line; do
     line=${line%%[[:space:]]#*}   # inline comment
     key=${line%%[=:]*}
+    key=${key%"${key##*[![:space:]]}"}   # trailing blanks (TOML: key = value)
     if [[ $file == .env* ]] && skip_key "${key##*[[:space:]]}"; then continue; fi
     where="in ${key##*[[:space:]]}"
     if [[ $file == *.txt || $file == *.txt.example ]]; then where="in an active rule"; fi
@@ -85,10 +86,13 @@ done
 # opencode.jsonc: the model is yours to set (CHANGE_ME_OPENCODE_MODEL), needed with its profile
 if [ $mode = examples ]; then scan opencode/opencode.jsonc.example yes
 elif [ -f opencode/opencode.jsonc ] && active opencode; then scan opencode/opencode.jsonc no; fi
+# codex/config.toml: the same for Codex (CHANGE_ME_CODEX_MODEL), needed with its profile
+if [ $mode = examples ]; then scan codex/config.toml.example yes
+elif [ -f codex/config.toml ] && active codex; then scan codex/config.toml no; fi
 
 # --- local configuration: your copies of the config *.example files ---
 if [ $mode = local ]; then
-  for ex in squid/conf/*.example hermes/config.yaml.example hermes/managed.env.example hermes/SOUL.md.example opencode/opencode.jsonc.example; do
+  for ex in squid/conf/*.example hermes/config.yaml.example hermes/managed.env.example hermes/SOUL.md.example opencode/opencode.jsonc.example codex/config.toml.example; do
     f=${ex%.example}
     if [ ! -f "$f" ]; then err "missing $f (./gen-secrets.sh creates it from $ex)"
     elif [ "$ex" -nt "$f" ] && ! cmp -s "$ex" "$f"; then
@@ -152,7 +156,8 @@ if [ -f "$db" ] && [ -f "$ll" ]; then
   # client keys: registered by as-litellm-keys, so they must be valid LiteLLM virtual keys
   seen_all=" "
   for pair in "hermes/hermes.env$sfx LITELLM_API_KEY" "open-webui/open-webui.env$sfx OPENAI_API_KEY" \
-              "claude-qwen/claude-qwen.env$sfx ANTHROPIC_AUTH_TOKEN" "opencode/opencode.env$sfx OPENCODE_LITELLM_KEY"; do
+              "claude-qwen/claude-qwen.env$sfx ANTHROPIC_AUTH_TOKEN" "opencode/opencode.env$sfx OPENCODE_LITELLM_KEY" \
+              "codex/codex.env$sfx CODEX_LITELLM_KEY"; do
     read -r f k <<<"$pair"
     [ -f "$f" ] || continue
     v=$(get "$f" "$k")
@@ -268,7 +273,19 @@ if [ $mode = local ] && [ -f .env ]; then
       echo "check-env: warning: opencode's model $oc_model (opencode/opencode.jsonc) is not a model_name in litellm/models/*.yaml" >&2
     fi
   fi
+  # Codex: its model (codex/config.toml) likewise
+  cx_model=$(sed -nE 's#^[[:space:]]*model[[:space:]]*=[[:space:]]*"([^"]+)".*#\1#p' codex/config.toml 2>/dev/null | head -n1 || true)
+  if active codex && [ -f codex/config.toml ]; then
+    if [ -z "$cx_model" ]; then
+      err "codex/config.toml: no model = \"<model_name>\" (the codex profile needs it)"
+    elif [[ $cx_model != CHANGE_ME* ]] && ! printf '%s\n' "${names[@]}" | grep -qxF -- "$cx_model"; then
+      echo "check-env: warning: Codex's model $cx_model (codex/config.toml) is not a model_name in litellm/models/*.yaml" >&2
+    fi
+  fi
   for m in "${off_models[@]}"; do
+    if active codex && [ "${m%%:*}" = "$cx_model" ]; then
+      echo "check-env: warning: Codex's model ${m%%:*} comes from profile ${m#*:}, which is off; LiteLLM does not offer it" >&2
+    fi
     if active opencode && [ "${m%%:*}" = "$oc_model" ]; then
       echo "check-env: warning: opencode's model ${m%%:*} comes from profile ${m#*:}, which is off; LiteLLM does not offer it" >&2
     fi
@@ -325,7 +342,7 @@ fi
 if [ $mode = local ]; then
   bridge_ws=$(get .env CLAUDE_BRIDGE_WORKSPACE) bridge_home=$(get .env CLAUDE_BRIDGE_HOME)
   for d in claude-main/data/workspace claude-main/data/claude-home claude-qwen/data/workspace claude-qwen/data/claude-home \
-           opencode/data/workspace opencode/data/home \
+           opencode/data/workspace opencode/data/home codex/data/workspace codex/data/home \
            "${bridge_ws:-./claude-bridge/workspace}" \
            "${bridge_home:-./claude-bridge/home}"; do
     d=${d#./}
@@ -367,7 +384,8 @@ fi
 ze=zenoh/zenoh.env$sfx
 if [ -f "$ze" ]; then
   for pair in "hermes/hermes.env$sfx ZENOH_PASSWORD_HERMES" "claude-main/claude.env$sfx ZENOH_PASSWORD_CLAUDE" \
-              "claude-qwen/claude-qwen.env$sfx ZENOH_PASSWORD_CLAUDE_QWEN" "opencode/opencode.env$sfx ZENOH_PASSWORD_OPENCODE"; do
+              "claude-qwen/claude-qwen.env$sfx ZENOH_PASSWORD_CLAUDE_QWEN" "opencode/opencode.env$sfx ZENOH_PASSWORD_OPENCODE" \
+              "codex/codex.env$sfx ZENOH_PASSWORD_CODEX"; do
     read -r f k <<<"$pair"
     if [ -f "$f" ] && [ "$(get "$f" "$k")" != "$(get "$ze" "$k")" ]; then
       err "$k differs between $f and $ze (the system logs in to as-zenoh with it)"
@@ -417,7 +435,7 @@ done
 
 # --- addresses live only in .env and squid/conf/lan.hosts; everything else uses names ---
 ipv4='([0-9]{1,3}\.){3}[0-9]{1,3}'
-for f in "${present[@]}" proxy.env docker-compose.yaml compose.hermes-privileged.yaml hermes/config.yaml* hermes/managed.env* opencode/opencode.jsonc* zenoh/conf/* \
+for f in "${present[@]}" proxy.env docker-compose.yaml compose.hermes-privileged.yaml hermes/config.yaml* hermes/managed.env* opencode/opencode.jsonc* codex/config.toml* codex/requirements.toml zenoh/conf/* \
          litellm/litellm-config.yaml litellm/models/*.yaml dns/Corefile ingress/Caddyfile ingress/dashboard.html squid/conf/* \
          claude-main/policy/*; do
   [ -f "$f" ] || continue

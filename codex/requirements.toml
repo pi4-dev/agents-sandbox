@@ -1,0 +1,31 @@
+# Codex (as-codex): requirements the agent cannot change. Mounted read-only at
+# /etc/codex/requirements.toml: Codex refuses a configuration that breaks them (another
+# model provider) or falls back to the required value (web search). Tracked as is: nothing
+# here is yours to choose; the model is in codex/config.toml (README, "Codex").
+
+# the only model provider: LiteLLM through as-llm-gw (the Responses API, /v1/responses),
+# with Codex's own LiteLLM key (alias "codex"). Its definition lives here, so neither user
+# nor project configuration nor `-c` can point it elsewhere. Not "openai": no OpenAI or
+# ChatGPT login, no OpenAI API key.
+allowed_model_providers = ["litellm"]
+
+# no web search (a hosted tool of OpenAI's API)
+allowed_web_search_modes = ["disabled"]
+
+# no remote control of a session (the ChatGPT apps), no browser or computer use
+allow_remote_control = false
+allow_browser_and_computer_use = false
+
+# no plugins or apps: at start Codex would sync OpenAI's curated plugin catalog
+# (github.com/openai/plugins, else chatgpt.com) and offer third-party connectors
+[features]
+plugins = false
+remote_plugin = false
+apps = false
+
+[model_providers.litellm]
+name = "LiteLLM"
+base_url = "http://llm.as.internal:4000/v1"
+env_key = "CODEX_LITELLM_KEY"
+# Codex 0.177 speaks only the Responses API ("chat" is no longer supported)
+wire_api = "responses"

@@ -21,7 +21,7 @@ cp "$W/.env.example" "$W/.env"
 while IFS= read -r -d '' f; do
   cp "$f" "${f%.example}"
 done < <(find "$W" -name '*.env.example' -print0)
-for f in "$W"/squid/conf/*.example "$W"/hermes/config.yaml.example "$W"/opencode/opencode.jsonc.example; do cp "$f" "${f%.example}"; done
+for f in "$W"/squid/conf/*.example "$W"/hermes/config.yaml.example "$W"/opencode/opencode.jsonc.example "$W"/codex/config.toml.example; do cp "$f" "${f%.example}"; done
 
 cd "$W"
 # the core alone: no profile, the examples untouched (CLAUDE_QWEN_* empty) must render
@@ -78,8 +78,9 @@ WANT_PROFILES = {
     "as-claude-net": ["claude"], "as-claude-main": ["claude"], "as-claude-qwen-net": ["qwen"], "as-claude-qwen": ["qwen"],
     "as-hermes-net": ["hermes"], "as-hermes": ["hermes"], "as-claude-bridge-net": ["bridge"], "as-claude-bridge": ["bridge"],
     "as-headroom": ["headroom"], "as-open-webui": ["webui"], "as-netshoot-net": ["debug"], "as-netshoot": ["debug"],
-    "as-zenoh": ["claude", "hermes", "opencode", "qwen"],
+    "as-zenoh": ["claude", "codex", "hermes", "opencode", "qwen"],
     "as-opencode-net": ["opencode"], "as-opencode": ["opencode"],
+    "as-codex-net": ["codex"], "as-codex": ["codex"],
 }
 check(sorted(core_cfg["services"]) == CORE, f"no profile: only the core {sorted(core_cfg['services'])}")
 check(sorted(svc) == sorted(CORE + list(WANT_PROFILES)), "every service is in the core or has a profile")
@@ -99,7 +100,7 @@ for name, s in svc.items():
             check(d.get("required") is False, f"{name} -> {dep}: optional (required: false; {dep} has profiles {sorted(theirs)})")
 default_svcs = set(default_cfg["services"])
 check("as-netshoot" not in default_svcs and {"as-claude-main", "as-hermes", "as-claude-qwen", "as-claude-bridge",
-      "as-headroom", "as-open-webui", "as-opencode"} <= default_svcs,
+      "as-headroom", "as-open-webui", "as-opencode", "as-codex"} <= default_svcs,
       ".env.example: every profile but debug (as-netshoot only on request)")
 for name in ["as-litellm", "as-litellm-keys", "as-llm-gw"]:
     check((svc[name].get("environment") or {}).get("AS_PROFILES") == ",*,"
@@ -132,7 +133,7 @@ for name, s in svc.items():
 want_aliases = {
     "as-dns": "dns", "as-squid": "proxy", "as-litellm": "litellm", "as-open-webui": "open-webui",
     "as-hermes-net": "hermes", "as-netshoot-net": "netshoot", "as-ingress": "ingress",
-    "as-claude-net": "claude dev-ws01", "as-claude-bridge-net": "claude-bridge", "as-claude-qwen-net": "claude-qwen", "as-opencode-net": "opencode", "as-llm-gw": "llm", "as-zenoh": "zenoh",
+    "as-claude-net": "claude dev-ws01", "as-claude-bridge-net": "claude-bridge", "as-claude-qwen-net": "claude-qwen", "as-opencode-net": "opencode", "as-codex-net": "codex", "as-llm-gw": "llm", "as-zenoh": "zenoh",
 }
 for name, want in want_aliases.items():
     for a in want.split():
@@ -152,7 +153,7 @@ for name in [n for n in svc if n.endswith("-net")]:
     check("as-dns" in svc[name].get("depends_on", {}), f"{name}: starts after as-dns")
     check("dns" not in svc[name], f"{name}: no Docker-managed DNS (fw.sh writes resolv.conf)")
 
-for name in ["as-hermes", "as-claude-main", "as-claude-bridge", "as-claude-qwen", "as-opencode", "as-netshoot"]:
+for name in ["as-hermes", "as-claude-main", "as-claude-bridge", "as-claude-qwen", "as-opencode", "as-codex", "as-netshoot"]:
     check(env[name].get("HTTPS_PROXY") == proxy, f"{name}: HTTPS_PROXY is {proxy}")
 for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]:
     check(env["as-litellm"].get(k) == llm_proxy, f"as-litellm: {k} is {llm_proxy} (its own leg)")
@@ -255,7 +256,7 @@ check(env["as-netshoot-net"].get("ALLOW_OUT") == f"any:{blind_subnet}" and not e
       "as-netshoot-net: everything out to as-net-blind, nothing inbound")
 check("healthcheck" in bridge, "as-claude-bridge: has a healthcheck")
 check("healthcheck" in svc["as-squid"], "as-squid: has a healthcheck")
-for name in ["as-squid", "as-claude-main", "as-claude-bridge", "as-opencode"]:
+for name in ["as-squid", "as-claude-main", "as-claude-bridge", "as-opencode", "as-codex"]:
     check(svc[name].get("pull_policy") == "build", f"{name}: image rebuilt on every up (files baked in)")
 
 squid_mounts = {v["target"]: v for v in svc["as-squid"]["volumes"]}
@@ -269,7 +270,7 @@ for name in ["as-litellm", "as-open-webui", "as-ingress", "as-llm-gw", "as-zenoh
 check("dns" not in svc["as-squid"] and env["as-squid"].get("SQUID_DNS_UPSTREAM"),
       "as-squid: resolves internet names itself (SQUID_DNS_UPSTREAM)")
 # --- hardening: the Claude agents without capabilities, the sidecars with iptables' only ---
-for name in ["as-claude-main", "as-claude-qwen", "as-opencode"]:
+for name in ["as-claude-main", "as-claude-qwen", "as-opencode", "as-codex"]:
     s = svc[name]
     check(s.get("cap_drop") == ["ALL"] and not s.get("cap_add"), f"{name}: no capabilities (no NET_RAW next to the sidecar)")
     check("no-new-privileges:true" in (s.get("security_opt") or []), f"{name}: no-new-privileges")
@@ -396,6 +397,11 @@ check(key_routes and gw_paths and sorted(gw_paths.group(1).split()) == key_route
       f"as-llm-gw: forwards exactly the default client-key routes {key_routes}")
 check(not [r for r in key_routes if "embeddings" in r], "client keys: no embeddings route by default")
 check("/v1/messages" in key_routes, "client keys and as-llm-gw: the Anthropic API (/v1/messages) for Claude Code")
+check("/v1/responses" in key_routes and not [r for r in key_routes if r.startswith("/v1/responses/")],
+      "client keys and as-llm-gw: the Responses API's create call (/v1/responses) for Codex, no stored-response routes")
+gw_compressed = re.search(r"(?ms)^\s*@compressed \{\s*\n\s*path ([^\n]+)$", gw_cfg)
+check(gw_compressed and "/v1/responses" not in gw_compressed.group(1).split(),
+      "as-llm-gw: /v1/responses goes to LiteLLM directly (not through as-headroom)")
 check(re.search(r"(?m)^\s*reverse_proxy litellm\.as\.internal:4000 \{", gw_cfg) and re.search(r"(?m)^\s*respond 404\s*$", gw_cfg),
       "as-llm-gw: those routes to LiteLLM, everything else a 404")
 check(re.search(r"(?m)^\s*header_down -llm_provider-\*\s*$", gw_cfg) and re.search(r"(?m)^\s*header_down -x-litellm-model-\*\s*$", gw_cfg),
@@ -440,6 +446,54 @@ check(pol[:2] == [("provider.use", "*", "deny"), ("provider.use", "litellm", "al
 check(ocj.get("update") == "disable" and ocj.get("share") == "disabled" and ocj.get("lsp") is False and ocj.get("formatter") is False,
       "opencode.jsonc: no update, no session sharing, no LSP or formatter downloads")
 check(ocj.get("model", "").startswith("litellm/"), "opencode.jsonc: the default model is a LiteLLM one")
+
+# --- as-codex: Codex on a LiteLLM model (Responses API), like opencode ---
+cx, cxe = svc["as-codex"], env["as-codex"]
+check(cx.get("network_mode") == "service:as-codex-net", "as-codex: behind as-codex-net")
+check(env["as-codex-net"].get("ALLOW_OUT") == "tcp:llm.as.internal:4000 tcp:zenoh.as.internal:7447"
+      and env["as-codex-net"].get("ALLOW_IN") == "any::netshoot.as.internal",
+      "as-codex-net: out only to as-llm-gw and the bus, in only from netshoot")
+cx_mounts = {v["target"]: v for v in cx.get("volumes", [])}
+cxm = cx_mounts.get("/etc/codex/config.toml", {})
+check(cxm.get("read_only") is True and cxm.get("source", "").endswith("/codex/config.toml")
+      and re.search(r"source: \./codex/config\.toml\n\s+target: /etc/codex/config\.toml\n\s+read_only: true\n\s+bind:\n\s+create_host_path: false\n", compose_src),
+      "as-codex: config.toml read-only at /etc/codex, never created by Docker")
+check(cx_mounts.get("/etc/codex/requirements.toml", {}).get("read_only") is True
+      and cx_mounts["/etc/codex/requirements.toml"].get("source", "").endswith("/codex/requirements.toml"),
+      "as-codex: requirements.toml (tracked) read-only at /etc/codex")
+check(sorted(t2 for t2 in cx_mounts if t2.startswith("/etc/codex")) == ["/etc/codex/config.toml", "/etc/codex/requirements.toml"],
+      "as-codex: nothing else in /etc/codex (no managed_config.toml)")
+check(cxe.get("CODEX_HOME") == "/home/node/.codex" and cx_mounts.get("/home/node/.codex/AGENTS.md", {}).get("read_only") is True,
+      "as-codex: CODEX_HOME in its home, its AGENTS.md (environment, message bus) read-only")
+check(not [v for v in cx["volumes"] if re.search(r"claude-main/|claude-qwen/|hermes/|opencode/", v.get("source", ""))],
+      "as-codex: own workspace and home, nothing of the other agents")
+check(cxe.get("CODEX_LITELLM_KEY") and env["as-litellm-keys"].get("CODEX_LITELLM_KEY") == cxe.get("CODEX_LITELLM_KEY")
+      and "codex=CODEX_LITELLM_KEY@codex" in env["as-litellm-keys"].get("LITELLM_CLIENT_KEYS", "").split(),
+      "as-litellm-keys: registers the codex key (profile codex)")
+check(not [k for k in cxe if k in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")],
+      "as-codex: no OpenAI key or base URL in its env (LiteLLM's provider only)")
+check(cxe.get("ZENOH_USER") == "codex" and cxe.get("ZENOH_PASSWORD_CODEX") and cxe.get("ZENOH_CONNECT") == "tcp/zenoh.as.internal:7447",
+      "as-codex: on the bus as codex")
+check(cxe.get("SSL_CERT_FILE") == "/etc/ssl/certs/ca-certificates.crt", "as-codex: Codex (rustls) trusts the proxy CA via SSL_CERT_FILE")
+check(cx.get("build", {}).get("context", "").endswith("/codex") and cx.get("image") == "agents-sandbox/codex"
+      and re.fullmatch(r"\d+\.\d+\.\d+", str(cx.get("build", {}).get("args", {}).get("CODEX_VERSION", ""))),
+      "as-codex: its own image, Codex pinned (CODEX_VERSION)")
+import tomllib
+creq = tomllib.load(open("codex/requirements.toml", "rb"))
+cprov = creq.get("model_providers", {})
+check(creq.get("allowed_model_providers") == ["litellm"] and list(cprov) == ["litellm"]
+      and cprov["litellm"].get("base_url") == "http://llm.as.internal:4000/v1"
+      and cprov["litellm"].get("env_key") == "CODEX_LITELLM_KEY" and cprov["litellm"].get("wire_api") == "responses",
+      "codex/requirements.toml: one provider, LiteLLM through as-llm-gw (Responses API), its own key")
+check(creq.get("allowed_web_search_modes") == ["disabled"] and creq.get("allow_remote_control") is False
+      and creq.get("allow_browser_and_computer_use") is False,
+      "codex/requirements.toml: no web search, no remote control, no browser or computer use")
+ccfg = tomllib.load(open("codex/config.toml.example", "rb"))
+check(ccfg.get("model_provider") == "litellm" and ccfg.get("model") and isinstance(ccfg.get("model_context_window"), int),
+      "codex/config.toml: the LiteLLM provider, a model and its context window")
+check(ccfg.get("web_search") == "disabled" and ccfg.get("check_for_update_on_startup") is False
+      and ccfg.get("analytics", {}).get("enabled") is False and ccfg.get("feedback", {}).get("enabled") is False,
+      "codex/config.toml: no web search, update check, analytics or feedback upload")
 
 # --- as-headroom: compression between as-llm-gw and LiteLLM ---
 hr, hre = svc["as-headroom"], env["as-headroom"]

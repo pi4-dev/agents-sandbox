@@ -54,6 +54,13 @@
         key_exprs: ["as/opencode/**"],
       },
       {
+        id: "own-codex",
+        messages: ["put", "delete", "declare_queryable", "reply", "liveliness_token"],
+        flows: ["ingress"],
+        permission: "allow",
+        key_exprs: ["as/codex/**"],
+      },
+      {
         // subscribe to, query and watch the whole bus
         id: "bus-read",
         messages: ["declare_subscriber", "query", "declare_liveliness_subscriber", "liveliness_query"],
@@ -76,12 +83,14 @@
       { id: "claude", usernames: ["claude"] },
       { id: "claude-qwen", usernames: ["claude-qwen"] },
       { id: "opencode", usernames: ["opencode"] },
+      { id: "codex", usernames: ["codex"] },
     ],
     policies: [
       { rules: ["own-hermes", "bus-read", "bus-deliver"], subjects: ["hermes"] },
       { rules: ["own-claude", "bus-read", "bus-deliver"], subjects: ["claude"] },
       { rules: ["own-claude-qwen", "bus-read", "bus-deliver"], subjects: ["claude-qwen"] },
       { rules: ["own-opencode", "bus-read", "bus-deliver"], subjects: ["opencode"] },
+      { rules: ["own-codex", "bus-read", "bus-deliver"], subjects: ["codex"] },
     ],
   },
 }

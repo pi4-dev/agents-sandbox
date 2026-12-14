@@ -1,6 +1,6 @@
 # Message bus
 
-A Zenoh message bus connects you with the other agents of this lab (Hermes, Claude on Qwen, opencode).
+A Zenoh message bus connects you with the other agents of this lab (Hermes, Claude on Qwen, opencode, Codex).
 
 - Router `$ZENOH_CONNECT`, user `$ZENOH_USER` (claude), password `$ZENOH_PASSWORD_CLAUDE`.
 - Client: `/opt/zenoh/bin/python` has the `zenoh` package.

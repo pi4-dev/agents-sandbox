@@ -15,6 +15,7 @@ accept exactly those values, so the stack starts in one `docker compose up`.
                        created, not deleted), so turning the profile on again needs nothing.
   LITELLM_CLIENT_ROUTES  routes the client keys may call, space-separated (default: chat
                        and text completions, Anthropic messages (Claude Code), the
+                       Responses API's create call (Codex), the
                        model list; no embeddings, which no
                        model in litellm/models serves). Explicit paths, because
                        LiteLLM's "llm_api_routes" group (the UI's "AI APIs") also
@@ -48,10 +49,13 @@ BASE = os.environ.get("LITELLM_URL", "http://as-litellm:4000").rstrip("/")
 MASTER = os.environ.get("LITELLM_MASTER_KEY", "")
 ROUTES = os.environ.get("LITELLM_CLIENT_ROUTES", " ".join((
     "/v1/chat/completions", "/chat/completions", "/v1/completions", "/completions",
-    "/v1/messages", "/v1/messages/count_tokens", "/v1/models", "/models"))).split()
+    "/v1/messages", "/v1/messages/count_tokens", "/v1/responses", "/responses",
+    "/v1/models", "/models"))).split()
 # default route lists of earlier versions: a key that still has one exactly was never
 # changed by hand, so it moves to ROUTES (a list set in the UI stays)
 PREVIOUS_DEFAULTS = [
+    {"/v1/chat/completions", "/chat/completions", "/v1/completions", "/completions",
+     "/v1/messages", "/v1/messages/count_tokens", "/v1/models", "/models"},
     {"/v1/chat/completions", "/chat/completions", "/v1/completions", "/completions",
      "/v1/embeddings", "/embeddings", "/v1/models", "/models"},
     {"/v1/chat/completions", "/chat/completions", "/v1/completions", "/completions",

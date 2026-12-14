@@ -104,10 +104,10 @@ BLIND=${COMPOSE_PROJECT_NAME}_as-net-blind VLAN=${COMPOSE_PROJECT_NAME}_as-net-v
 
 docker compose build -q as-squid
 docker compose up -d --quiet-pull as-dns as-squid as-ingress as-llm-gw as-zenoh as-netshoot-net as-netshoot \
-  as-hermes-net as-claude-net as-claude-bridge-net as-claude-qwen-net as-opencode-net
+  as-hermes-net as-claude-net as-claude-bridge-net as-claude-qwen-net as-opencode-net as-codex-net
 docker compose up -d --no-deps as-open-webui as-hermes as-litellm as-claude-main as-claude-bridge
 
-SIDECARS=(as-netshoot-net as-hermes-net as-claude-net as-claude-bridge-net as-claude-qwen-net as-opencode-net)
+SIDECARS=(as-netshoot-net as-hermes-net as-claude-net as-claude-bridge-net as-claude-qwen-net as-opencode-net as-codex-net)
 FAIL=0
 result() { printf '%s  %s\n' "$1" "$2"; [ "$1" = PASS ] || FAIL=$((FAIL + 1)); }
 check() { # check <description> <command...>: the command succeeds
@@ -235,6 +235,28 @@ got=$(bumped https://models.opencode.ai/experimental/v2.0/api.json)
 check "opencode -> models.opencode.ai catalog passes Squid's ACL (503: no DNS here; got $got)" test "$got" = 503
 got=$(bumped https://opencode.ai/update/api/latest)
 check "opencode -> opencode.ai (updates, sharing) -> 403 (got $got)" test "$got" = 403
+# as-codex: the Responses API through as-llm-gw straight to LiteLLM (not Headroom), only the
+# create call; nothing of LiteLLM, Headroom or OpenAI directly
+hr_before=$(docker logs as-headroom 2>&1 | grep -c 'path=/v1/responses' || true)
+got=$(docker exec as-codex-net curl -s -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 20 -H 'content-type: application/json' \
+        -d '{"model":"m","input":"hi from codex"}' http://llm.as.internal:4000/v1/responses || true)
+check "Codex -> as-llm-gw /v1/responses -> LiteLLM (got $got)" test "$got" = 200
+check "... not through Headroom" test "$(docker logs as-headroom 2>&1 | grep -c 'path=/v1/responses' || true)" = "$hr_before"
+for path in /v1/responses/resp_1 /v1/responses/resp_1/input_items; do
+  got=$(status as-codex-net "http://llm.as.internal:4000$path")
+  check "Codex -> as-llm-gw $path (stored responses) -> 404 (got $got)" test "$got" = 404
+done
+got=$(status as-codex-net http://litellm.as.internal:4000/v1/models)
+check "Codex -> LiteLLM directly is dropped (got $got)" test "$got" = 000
+got=$(status as-codex-net http://headroom.as.internal:8787/v1/models)
+check "Codex -> Headroom directly is dropped (got $got)" test "$got" = 000
+bumped() { docker exec as-codex-net curl -sk -o /dev/null -w '%{http_code}' --max-time 45 -x http://proxy.as.internal:3128 "$1" || true; }
+got=$(bumped https://api.openai.com/v1/responses)
+check "Codex -> api.openai.com -> 403 (got $got)" test "$got" = 403
+got=$(bumped https://chatgpt.com/backend-api/codex/responses)
+check "Codex -> chatgpt.com (ChatGPT login, remote control) -> 403 (got $got)" test "$got" = 403
+got=$(bumped https://raw.githubusercontent.com/openai/codex/main/announcement_tip.toml)
+check "Codex -> its announcement tips (raw.githubusercontent.com/openai) -> 403 (got $got)" test "$got" = 403
 gwlog=$(cat llm-gw/logs/access.log 2>/dev/null || true)
 check "llm-gw/logs/access.log has Hermes' /v1/models (200)" \
   grep -qE '"uri":"/v1/models".*"status":200' <<<"$gwlog"
@@ -293,6 +315,8 @@ check "Claude on Qwen publishes under as/claude-qwen" \
   grep -q PUBLISHED <<<"$(zc as-claude-qwen-net claude-qwen "$(zpw CLAUDE_QWEN)" pub as/claude-qwen/test 'hello from qwen')"
 check "opencode publishes under as/opencode" \
   grep -q PUBLISHED <<<"$(zc as-opencode-net opencode "$(zpw OPENCODE)" pub as/opencode/test 'hello from opencode')"
+check "Codex publishes under as/codex" \
+  grep -q PUBLISHED <<<"$(zc as-codex-net codex "$(zpw CODEX)" pub as/codex/test 'hello from codex')"
 zc as-hermes-net hermes "$(zpw HERMES)" pub as/claude/test 'spoofed by hermes' >/dev/null
 check "a wrong password is refused" grep -q REFUSED <<<"$(zc as-hermes-net hermes wrong pub as/hermes/test 'wrong password')"
 check "no login is refused (as-net-blind container without a sidecar)" grep -q REFUSED <<<"$(docker run --rm \
@@ -304,6 +328,7 @@ zsub=$(docker logs asbt-zsub 2>&1)
 check "Claude receives Hermes' message" grep -q 'GOT as/hermes/test hello from hermes' <<<"$zsub"
 check "Claude receives the message of Claude on Qwen" grep -q 'GOT as/claude-qwen/test hello from qwen' <<<"$zsub"
 check "Claude receives opencode's message" grep -q 'GOT as/opencode/test hello from opencode' <<<"$zsub"
+check "Claude receives Codex's message" grep -q 'GOT as/codex/test hello from codex' <<<"$zsub"
 check_not "the ACL drops Hermes' message under as/claude" grep -q spoofed <<<"$zsub"
 zlog=$(cat zenoh/logs/messages-*.jsonl 2>/dev/null || true)
 check "the message log on the host has Hermes' message" \

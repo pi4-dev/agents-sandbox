@@ -96,6 +96,7 @@ upstream_info() { # upstream_info <key>: "denied" when every info route is refus
 CHAT='{"model":"alpha","messages":[{"role":"user","content":"hi"}]}'
 EMB='{"model":"alpha","input":"hi"}'
 MSG='{"model":"alpha","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}'
+RESP='{"model":"alpha","input":"hi"}'
 
 HK=sk-$(openssl rand -hex 24) OK=sk-$(openssl rand -hex 24)
 # the Hermes key registered with full access (no routes)
@@ -114,6 +115,8 @@ for who in HK OK; do
   expect "$who: key management refused" "$(denied "$(code "$k" /key/list)")" denied
   expect "$who: embeddings refused" "$(denied "$(code "$k" /v1/embeddings "$EMB")")" denied
   expect "$who: Anthropic messages allowed (Claude Code)" "$(denied "$(code "$k" /v1/messages "$MSG")" | cut -c1-7)" allowed
+  expect "$who: Responses API allowed (Codex)" "$(denied "$(code "$k" /v1/responses "$RESP")" | cut -c1-7)" allowed
+  expect "$who: stored responses refused" "$(denied "$(code "$k" /v1/responses/resp_x)")" denied
 done
 expect "master key still reads /model/info" "$(code "$MASTER" /model/info)" 200
 routes=$(curl -s -H "Authorization: Bearer $MASTER" "http://127.0.0.1:$PORT/key/list?key_alias=hermes&return_full_object=true" |
@@ -137,6 +140,12 @@ expect "the updated key: embeddings refused" "$(denied "$(code "$HK" /v1/embeddi
 expect "the updated key: chat completions allowed" "$(denied "$(code "$HK" /v1/chat/completions "$CHAT")" | cut -c1-7)" allowed
 expect "a route list set by hand stays" "$(grep -c 'open-webui: already registered$' <<<"$out")" 1
 expect "control: the hand-set list still allows embeddings" "$(denied "$(code "$OK" /v1/embeddings "$EMB")" | cut -c1-7)" allowed
+# the default before the Responses API (Codex): updated too
+key_routes "$HK" '["/v1/chat/completions","/chat/completions","/v1/completions","/completions","/v1/messages","/v1/messages/count_tokens","/v1/models","/models"]'
+expect "control: the previous default refuses the Responses API" "$(denied "$(code "$HK" /v1/responses "$RESP")")" denied
+out=$(job "$HK" "$OK")
+expect "a key on the previous default routes is updated" "$(grep -c 'hermes: already registered, routes updated' <<<"$out")" 1
+expect "the updated key: Responses API allowed" "$(denied "$(code "$HK" /v1/responses "$RESP")" | cut -c1-7)" allowed
 
 # what an admin would do in the LiteLLM UI: restrict the Hermes key to one model
 curl -s -o /dev/null -H "Authorization: Bearer $MASTER" -H 'Content-Type: application/json' \

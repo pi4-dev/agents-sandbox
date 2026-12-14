@@ -35,7 +35,8 @@ NAMES=(api.anthropic.com claude.ai claude.com platform.claude.com statsig.anthro
        code.claude.com github.com api.github.com raw.githubusercontent.com
        objects.githubusercontent.com ftp.pl.debian.org security.debian.org evil.example.com
        openrouter.ai llm.lan.internal pypi.org files.pythonhosted.org upload.pypi.org
-       huggingface.co cdn-lfs.hf.co cas-bridge.xethub.hf.co openaipublic.blob.core.windows.net models.opencode.ai)
+       huggingface.co cdn-lfs.hf.co cas-bridge.xethub.hf.co openaipublic.blob.core.windows.net models.opencode.ai
+       api.openai.com chatgpt.com)
 
 [ "$(id -u)" = 0 ] || { echo "run-acl-tests: run as root" >&2; exit 2; }
 
@@ -191,6 +192,9 @@ check deny  "opencode catalog PUT"                 PUT    https://models.opencod
 check deny  "models.opencode.ai other path"        GET    https://models.opencode.ai/share/x
 check deny  "models.opencode.ai api.json.evil"     GET    https://models.opencode.ai/v2/api.json.evil
 check deny  "opencode.ai itself (updates, share)"  GET    https://opencode.ai/update/api/latest
+check deny  "OpenAI API (Codex without LiteLLM)"   POST   https://api.openai.com/v1/responses
+check deny  "ChatGPT (Codex login, remote control)" GET   https://chatgpt.com/backend-api/codex/responses
+check deny  "Codex announcement tips (openai org)" GET    https://raw.githubusercontent.com/openai/codex/main/announcement_tip.toml
 check deny  "domain not on allowlist (https)"      GET    https://evil.example.com/
 check deny  "domain not on allowlist (http)"       GET    http://evil.example.com/
 check deny  "Host header differs from CONNECT"     GET    https://api.anthropic.com/ -H "Host: evil.example.com"

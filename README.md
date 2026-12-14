@@ -12,6 +12,7 @@ Docker Compose homelab for AI coding agents with a shared LiteLLM API, an HTTPS-
 | `as-claude-bridge`, `as-claude-bridge-net` | `bridge` | OpenAI-compatible bridge (Claude Agent SDK, subscription login) for LiteLLM's `claude-sub` model, independent of the agent: own image with the code read-only, env, directories and firewall (`:9090` from LiteLLM only) ([details](docs/CLAUDE_BRIDGE.md)) |
 | `as-claude-qwen`, `as-claude-qwen-net` | `qwen` | Claude Code on a LiteLLM model (`CLAUDE_QWEN_MODEL`), like Hermes: LiteLLM through `as-llm-gw` with its own key, on the message bus |
 | `as-opencode`, `as-opencode-net` | `opencode` | [opencode](https://opencode.ai) (V2) on a LiteLLM model, like Claude on Qwen: LiteLLM through `as-llm-gw` with its own key, its configuration read-only in opencode's managed scope, on the message bus ([details](#opencode-as-opencode)) |
+| `as-codex`, `as-codex-net` | `codex` | [Codex CLI](https://github.com/openai/codex) on a LiteLLM model, like opencode: the Responses API through `as-llm-gw` with its own key, no OpenAI or ChatGPT login, its provider and limits read-only in `/etc/codex/requirements.toml`, on the message bus ([details](#codex-as-codex)) |
 | `as-hermes`, `as-hermes-net` | `hermes` | Hermes Agent and its network-namespace firewall |
 | `as-netshoot`, `as-netshoot-net` | `debug` | Network diagnostics: reaches everything in `as-net-blind` on any port and by ping, the sidecar-protected containers included (they admit it with `ALLOW_IN any::netshoot.as.internal`); nothing can connect to it |
 | `as-squid` | core | Central HTTPS proxy and TLS inspection; the only way out of `as-net-blind` |
@@ -19,7 +20,7 @@ Docker Compose homelab for AI coding agents with a shared LiteLLM API, an HTTPS-
 | `as-dns` | core | Internal DNS (CoreDNS): only `*.as.internal`, no recursion, every query logged |
 | `as-litellm` | core | Shared API routing to LLM models |
 | `as-litellm-keys` | core | One-shot job: registers the pre-generated client keys in LiteLLM |
-| `as-zenoh` | `claude`, `qwen`, `hermes` | Message bus of the agents (Zenoh router, `zenoh.as.internal:7447`): a login and an ACL per system, every message logged to `zenoh/logs/` on the host |
+| `as-zenoh` | `claude`, `qwen`, `hermes`, `opencode`, `codex` | Message bus of the agents (Zenoh router, `zenoh.as.internal:7447`): a login and an ACL per system, every message logged to `zenoh/logs/` on the host |
 | `as-llm-gw` | core | The agents' way to LiteLLM (Caddy, `llm.as.internal:4000`): only the client-key routes, without the response headers that describe the upstream; chat and messages through `as-headroom` |
 | `as-headroom` | `headroom` | Context compression ([Headroom](https://github.com/headroomlabs-ai/headroom)) between `as-llm-gw` and LiteLLM: tool outputs, logs, JSON and history shrink before they reach the model; Hugging Face models through its own Squid leg |
 | `as-litellm-db` | core | PostgreSQL on a Docker `internal` network |
@@ -40,6 +41,7 @@ ingress/                       as-ingress config (Caddyfile), its dashboard temp
 claude-main/                   Claude agent image, policy and environment example
 claude-qwen/                   Claude Code on a LiteLLM model: environment example, CLAUDE.md (data/: runtime)
 opencode/                      opencode: image, managed configuration (opencode.jsonc.example), AGENTS.md, environment example (data/: runtime)
+codex/                         Codex: image, requirements (requirements.toml), configuration (config.toml.example), AGENTS.md, environment example (data/: runtime)
 claude-bridge/                 Claude bridge: server.mjs, its image and environment example (home/, workspace/: runtime)
 hermes/                        Hermes configuration (config.yaml.example), managed settings (managed.env.example), persona (SOUL.md.example), environment example
 fw/                            Network namespace firewall rules (fw.sh)
@@ -73,7 +75,7 @@ In short:
 
 - **`as-net-blind` is a Docker `internal` network: nothing on it has a route out.** Agents, LiteLLM, Open WebUI and `as-dns` live there. The way out is Squid, the way in `as-ingress`; both have a second leg on the VLAN (`macvlan`, parent `VLAN_PARENT`) and do not route between their legs (`ip_forward=0`, CI-tested with an agent that sets its own route). Changing an address or a route inside `as-net-blind` leads nowhere, even with `NET_ADMIN` (privileged Hermes).
 - Agent processes share the network namespace of their `as-*-net` sidecars. The sidecar applies default-drop IPv4/IPv6 rules (`fw/fw.sh`) between the containers of `as-net-blind`. Only the sidecar has `NET_ADMIN`.
-- **Capabilities and limits.** The sidecars keep only `NET_ADMIN` and `NET_RAW` (iptables). The Claude agents (`as-claude-main`, `as-claude-qwen`) have none at all, `no-new-privileges`, a read-only root filesystem (writable: `/workspace`, `/home/node`, `/tmp`), `init` and limits on memory, processes and CPU (`AGENT_MEM_LIMIT`, `AGENT_PIDS_LIMIT`, `AGENT_CPUS` in `.env`; defaults `4g`, `2048`, `2`, per container). So even a process that became root in an agent container cannot open raw sockets next to the sidecar's rules, and a runaway build stops at its own limits.
+- **Capabilities and limits.** The sidecars keep only `NET_ADMIN` and `NET_RAW` (iptables). The agents (`as-claude-main`, `as-claude-qwen`, `as-opencode`, `as-codex`) have none at all, `no-new-privileges`, a read-only root filesystem (writable: `/workspace`, `/home/node`, `/tmp`), `init` and limits on memory, processes and CPU (`AGENT_MEM_LIMIT`, `AGENT_PIDS_LIMIT`, `AGENT_CPUS` in `.env`; defaults `4g`, `2048`, `2`, per container). So even a process that became root in an agent container cannot open raw sockets next to the sidecar's rules, and a runaway build stops at its own limits.
   Hermes keeps only what s6-overlay needs to drop to `PUID` (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID`, `KILL`), with `no-new-privileges` and its own limits (`HERMES_MEM_LIMIT`, `HERMES_PIDS_LIMIT`, `HERMES_CPUS`; `6g`, `4096`, `2`); the agent process runs with none effective. `compose.hermes-privileged.yaml` resets all of this.
 - The egress for agents is Squid at `proxy.as.internal:3128` (fixed port). Squid bumps all TLS and decides on the decrypted request (host, URL, method). Denied requests get `403 Blocked by agents-sandbox proxy policy`.
 - **Hermes reaches LiteLLM only through `as-llm-gw`** (`llm.as.internal:4000`, `llm-gw/Caddyfile`); its firewall drops `litellm.as.internal`.
@@ -136,10 +138,11 @@ In short:
 7. Choose what runs: `COMPOSE_PROFILES` in `.env` ([Profiles](#profiles); the example runs
    everything but `debug`). With `qwen`, also set `CLAUDE_QWEN_MODEL` and
    `CLAUDE_QWEN_CONTEXT_TOKENS`; with `opencode`, the model in `opencode/opencode.jsonc`
-   ([opencode](#opencode-as-opencode)).
+   ([opencode](#opencode-as-opencode)); with `codex`, the model in `codex/config.toml`
+   ([Codex](#codex-as-codex)).
 8. Start: `make up` (secrets, directories, `check-env.sh`, `docker compose up -d`, Squid
    reload; all state is kept), then the agent sessions: `make claude` (Claude agent),
-   `make qwen` (Claude on Qwen), `make opencode`. `ARGS="..."` replaces a session's default
+   `make qwen` (Claude on Qwen), `make opencode`, `make codex`. `ARGS="..."` replaces a session's default
    arguments, e.g. `make claude ARGS=--resume`. Headless:
    `docker compose exec -T as-claude-main sh -c 'cd /workspace/repo-a && claude -p "Review the changes from the last 24h" --output-format json' > review.json`.
    `make` lists every target (`down`, `ps`, `logs S=…`, `restart S=…`, `shell S=…`, `test`).
@@ -156,13 +159,14 @@ chosen by `COMPOSE_PROFILES` in `.env` (comma-separated, `*` = all):
 | `claude` | `as-claude-main` (Claude agent) | |
 | `qwen` | `as-claude-qwen` (Claude on Qwen); needs `CLAUDE_QWEN_MODEL`, `CLAUDE_QWEN_CONTEXT_TOKENS` | its LiteLLM key is not registered |
 | `opencode` | `as-opencode`; needs the model in `opencode/opencode.jsonc` | its LiteLLM key is not registered |
+| `codex` | `as-codex`; needs the model in `codex/config.toml` | its LiteLLM key is not registered |
 | `hermes` | `as-hermes` | its LiteLLM key is not registered |
 | `bridge` | `as-claude-bridge` | LiteLLM does not offer `claude-sub` (`litellm/models/claude-local.yaml` has `# @profile bridge`) |
 | `headroom` | `as-headroom` | `as-llm-gw` sends chat and messages to LiteLLM directly, uncompressed |
 | `webui` | `as-open-webui` | its LiteLLM key is not registered; ingress `:8080` answers 502 |
 | `debug` | `as-netshoot` (reaches everything in `as-net-blind`) | off in `.env.example`: only on request |
 
-`as-zenoh` runs with `claude`, `qwen`, `hermes` or `opencode`; each agent's firewall sidecar has the
+`as-zenoh` runs with `claude`, `qwen`, `hermes`, `opencode` or `codex`; each agent's firewall sidecar has the
 agent's profile.
 
 - **Set profiles in `.env`, not with `--profile`.** Compose passes `COMPOSE_PROFILES` to the
@@ -211,11 +215,12 @@ Edit `.env` only (`VLAN_*`, `PROXY_IP`, `INGRESS_IP`, `BLIND_*`, `DNS_IP`, `LLM_
 
 ```text
 Hermes, Claude on Qwen -> as-llm-gw -> as-headroom:8787 -> as-litellm:4000
-                                    \-> as-litellm:4000   (count_tokens, models, completions)
+                                    \-> as-litellm:4000   (count_tokens, models, completions, responses)
 ```
 
 - **What goes through it:** `/v1/chat/completions`, `/chat/completions` and `/v1/messages`
-  (`@compressed` in `llm-gw/Caddyfile`). Headroom compresses tool outputs, JSON, logs and
+  (`@compressed` in `llm-gw/Caddyfile`); not the Responses API (`/v1/responses`, Codex),
+  which goes to LiteLLM directly. Headroom compresses tool outputs, JSON, logs and
   history and forwards the request with the client's own LiteLLM key, so keys, routes and
   budgets in LiteLLM stay as they are. Clients that use LiteLLM directly (Open WebUI,
   admins) and the Claude agent (`as-claude-main`, its own Anthropic login) are not
@@ -252,17 +257,18 @@ Hermes, Claude on Qwen -> as-llm-gw -> as-headroom:8787 -> as-litellm:4000
 
 ### LiteLLM keys
 
-- Each client has its own virtual key, alias `hermes`, `open-webui` and `claude-qwen`. They are
+- Each client has its own virtual key, alias `hermes`, `open-webui`, `claude-qwen`, `opencode` and `codex`. They are
   not restricted to models or budgets.
 - **The keys reach the LLM API only.** Their Allowed Routes are chat and text
   completions, the Anthropic messages API (`/v1/messages`, `/v1/messages/count_tokens`,
-  for Claude Code) and the model list (`/v1/models`); no embeddings, which no model in
-  `litellm/models` serves.
+  for Claude Code), the Responses API's create call (`/v1/responses`, for Codex; not
+  `/v1/responses/<id>` and the other stored-response routes) and the model list
+  (`/v1/models`); no embeddings, which no model in `litellm/models` serves.
   - `/model/info`, `/model_group/info`, which show the upstream (`api_base`,
     settings), and all key and admin routes are refused (401/403).
   - `as-litellm-keys` sets the routes on new keys and on registered keys that have
     none (full access, e.g. after an edit in the UI) or still have an earlier default
-    list (with embeddings); a rotated key keeps them. A list you set in the UI stays.
+    list (with embeddings, or without the Responses API); a rotated key keeps them. A list you set in the UI stays.
   - Other routes: `LITELLM_CLIENT_ROUTES` (space-separated) in the environment of
     `as-litellm-keys`. Hermes gets only what the `@client_routes` line of
     `llm-gw/Caddyfile` lists; `validate.sh` checks that line against the default list
@@ -345,14 +351,63 @@ Claude Code on a model of LiteLLM, the way Hermes reaches its model:
 - **Your copies after a pull:** an `allowed_urls.txt`/`path_domains.txt` from before
   lacks the catalog lines; `check-env.sh` points at the changed `.example` files.
 
+### Codex (`as-codex`)
+
+[Codex CLI](https://github.com/openai/codex) (`@openai/codex`, `CODEX_VERSION` in `.env`,
+default `0.177.4`, baked into `agents-sandbox/codex`), profile `codex`, set up like opencode:
+
+- **Model:** LiteLLM through `as-llm-gw`, over the Responses API (`/v1/responses`; Codex
+  0.177 no longer speaks chat/completions), straight to LiteLLM, not through `as-headroom`.
+  Its own LiteLLM key (alias `codex`, `CODEX_LITELLM_KEY` in `codex/codex.env`, generated by
+  `gen-secrets.sh`). No OpenAI or ChatGPT login, no OpenAI key. Choose the model in your
+  `codex/config.toml`: `CHANGE_ME_CODEX_MODEL` becomes a `model_name` from
+  `litellm/models/*.yaml`, `model_context_window` its real context window; then
+  `docker compose up -d --force-recreate as-codex`. `check-env.sh` fails on the placeholder
+  and warns about a model LiteLLM does not offer. Codex warns that it has no metadata for
+  the model ("Defaulting to fallback metadata"); that is expected for any non-OpenAI model.
+  - The model's server must offer the Responses API itself: LiteLLM v1.110.4 passes
+    `/v1/responses` to `openai/`, `hosted_vllm/` and `openrouter/` deployments as is, it
+    does not turn it into chat/completions (checked against stand-in servers). vLLM and
+    OpenRouter offer it; check yours with a short `make codex ARGS='exec "Say hi"'`. Tested
+    through LiteLLM v1.110.4 against a stand-in server: a turn with a tool call (Codex's
+    `exec_command`) and its result.
+- **What the agent cannot change:** `codex/requirements.toml` (tracked, read-only at
+  `/etc/codex/requirements.toml`) holds the only allowed provider, `litellm`, with its
+  `base_url` and key variable; neither `~/.codex/config.toml`, a project's `.codex/` nor
+  `-c` can point it elsewhere or pick another provider (`Model provider 'openai' is not
+  permitted by requirements.toml`). It also forces web search off, forbids remote control
+  and browser or computer use, and turns plugins and apps off.
+  `codex/config.toml` (your copy, read-only at `/etc/codex/config.toml`) holds the
+  defaults: the model, no approvals and no Codex sandbox (the container is the boundary;
+  its bubblewrap/Landlock sandbox needs what the container does not grant), no update
+  check, no analytics, no feedback upload.
+- **Network:** besides LiteLLM and the bus only through Squid. In a test (the real image
+  under the stack's flags, a proxy that logged and refused everything) Codex 0.177.4 on its
+  own contacted only: OpenAI's curated plugin catalog (`github.com/openai/plugins`,
+  `api.github.com/repos/openai/plugins`, then `chatgpt.com`), now off (`[features]` in
+  `requirements.toml`), and in the terminal UI its announcement tip
+  (`raw.githubusercontent.com/openai/codex/main/announcement_tip.toml`), which Squid
+  refuses (`raw.githubusercontent.com` is path-restricted); harmless. `api.openai.com` and
+  `chatgpt.com` are not on the allowlist.
+- **Sessions:** `make codex` runs `codex --no-daemon`: the terminal UI in-process. Without
+  it Codex 0.177 starts a background app-server with remote control, which
+  `requirements.toml` forbids, so it stops with "remote control is disabled by managed
+  requirements". `ARGS` replaces the default, so keep `--no-daemon`:
+  `make codex ARGS='--no-daemon resume --last'`; headless:
+  `make codex ARGS='exec "…"'`. Sessions, history and logs: `codex/data/home/.codex`
+  (`CODEX_HOME`). Its instructions: `codex/AGENTS.md`, read-only at `~/.codex/AGENTS.md`.
+- **Rollback:** drop `codex` from `COMPOSE_PROFILES`, then `docker compose up -d` and
+  `docker compose stop as-codex as-codex-net`. Its LiteLLM key stays registered but unused
+  (delete it in the LiteLLM UI if you want).
+
 ### Message bus (Zenoh)
 
 `as-zenoh` runs the Zenoh router (`eclipse/zenoh`, `ZENOH_VERSION`, default `1.10.2`) at
 `zenoh.as.internal:7447`, on `as-net-blind` only. Hermes, the Claude agent, Claude on
-Qwen and opencode are on it (`ALLOW_OUT` of their sidecars); the Claude bridge is not.
+Qwen, opencode and Codex are on it (`ALLOW_OUT` of their sidecars); the Claude bridge is not.
 
 - **Logins and ACL** (`zenoh/conf/zenoh.json5`): every system logs in with its own user
-  (`hermes`, `claude`, `claude-qwen`, `opencode`; `_` in `ZENOH_PASSWORD_<NAME>` becomes `-`) and password (`ZENOH_PASSWORD_<NAME>` in `zenoh/zenoh.env` and in the
+  (`hermes`, `claude`, `claude-qwen`, `opencode`, `codex`; `_` in `ZENOH_PASSWORD_<NAME>` becomes `-`) and password (`ZENOH_PASSWORD_<NAME>` in `zenoh/zenoh.env` and in the
   system's env file, generated by `gen-secrets.sh`; `check-env.sh` compares them). A
   system may publish, answer queries and hold liveliness tokens only under
   `as/<name>/**`, and read all of `as/**`; everything else is denied. A wrong password,
@@ -393,7 +448,7 @@ Qwen and opencode are on it (`ALLOW_OUT` of their sidecars); the Claude bridge i
 
 ### Day-to-day
 
-- **Local configuration is yours.** Git tracks only `squid/conf/*.example`, `hermes/config.yaml.example`, `hermes/managed.env.example`, `hermes/SOUL.md.example` and `opencode/opencode.jsonc.example`; `./gen-secrets.sh` creates `squid/conf/squid.conf`, the lists, `lan.hosts`, `hermes/config.yaml`, `hermes/managed.env`, `hermes/SOUL.md` and `opencode/opencode.jsonc` from them, and `git pull` never touches your copies. as-dns additions go into `dns/local.d/*.conf`, which the tracked `dns/Corefile` imports ([dns/local.d/README.md](dns/local.d/README.md); no `forward` out of `as-net-blind`).
+- **Local configuration is yours.** Git tracks only `squid/conf/*.example`, `hermes/config.yaml.example`, `hermes/managed.env.example`, `hermes/SOUL.md.example`, `opencode/opencode.jsonc.example` and `codex/config.toml.example`; `./gen-secrets.sh` creates `squid/conf/squid.conf`, the lists, `lan.hosts`, `hermes/config.yaml`, `hermes/managed.env`, `hermes/SOUL.md`, `opencode/opencode.jsonc` and `codex/config.toml` from them, and `git pull` never touches your copies. as-dns additions go into `dns/local.d/*.conf`, which the tracked `dns/Corefile` imports ([dns/local.d/README.md](dns/local.d/README.md); no `forward` out of `as-net-blind`).
   - Edit your copies, then run `squid/reload_squid.sh` (validates and reloads without restarting the container).
   - When a pull changes an `.example`, `check-env.sh` and `gen-secrets.sh` warn and print the `diff -u` to review. Take over what you want, then `touch` your copy to mark it reviewed.
   - `squid.conf` carries the policy (SSL bump, GitHub and npm write rules): review its changes in particular.
@@ -523,6 +578,10 @@ Known limitations:
   LiteLLM access logs hold request URIs with their query strings (not bodies), the DNS
   log every name looked up, the bus log every message. Anyone with access to these
   directories on the host can read them.
+- **Agent configuration is not enforcement.** opencode's managed scope and Codex's
+  `requirements.toml` are read-only, but they bind only that program: the agent can run
+  another client (or `curl`) with its LiteLLM key. What holds is the network: its sidecar
+  lets it reach only `as-llm-gw`, the bus and Squid, and its key only the client routes.
 - **Image tags and `CLAUDE_CODE_VERSION` float** unless you pin them in `.env`.
 - **GUIs are plain HTTP.** `as-ingress` serves them without TLS; the Hermes
   dashboard sends basic auth in the clear, and the first Open WebUI signup becomes

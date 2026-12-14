@@ -4,13 +4,14 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 
 # directories bind-mounted into the containers, created by you rather than by Docker as
-# root: the Claude containers (agent, bridge, Qwen), opencode, Hermes, as-zenoh, the access
-# logs of as-dns, as-ingress, as-llm-gw and as-litellm, as-headroom's state; .claude and
-# .config/opencode too, because CLAUDE.md and AGENTS.md are mounted into them
+# root: the Claude containers (agent, bridge, Qwen), opencode, Codex, Hermes, as-zenoh, the
+# access logs of as-dns, as-ingress, as-llm-gw and as-litellm, as-headroom's state; .claude,
+# .config/opencode and .codex too, because CLAUDE.md and AGENTS.md are mounted into them
 DIRS := claude-main/data/workspace claude-main/data/claude-home/.claude \
         claude-bridge/workspace claude-bridge/home/.claude \
         claude-qwen/data/workspace claude-qwen/data/claude-home/.claude \
         opencode/data/workspace opencode/data/home/.config/opencode opencode/data/home/.cache/bun-tmp \
+        codex/data/workspace codex/data/home/.codex \
         hermes/data hermes/workspace zenoh/logs dns/logs ingress/logs llm-gw/logs litellm/logs \
         headroom/data
 
@@ -70,6 +71,11 @@ opencode: ## opencode with a private server (as-opencode); e.g. ARGS='run "Expla
 	$(call running,as-opencode,opencode)
 	$(COMPOSE) exec as-opencode opencode $(ARGS)
 
+codex: ARGS ?= --no-daemon
+codex: ## Codex in its terminal UI (as-codex); e.g. ARGS='exec "Explain this repo"', ARGS='--no-daemon resume'
+	$(call running,as-codex,codex)
+	$(COMPOSE) exec as-codex codex $(ARGS)
+
 bridge-login: ## Log the bridge (as-claude-bridge) in again: Claude Code, then /login (or /logout first)
 	mkdir -p claude-bridge/home/.claude
 	$(COMPOSE) run --rm -it as-claude-bridge claude
@@ -93,4 +99,4 @@ test: ## Static checks of CI: shellcheck (if installed), secrets, env examples, 
 	tests/compose/validate.sh
 	python3 -m json.tool claude-main/policy/managed-settings.json >/dev/null
 
-.PHONY: help setup check up down restart ps logs squid-reload claude qwen opencode bridge-login shell test
+.PHONY: help setup check up down restart ps logs squid-reload claude qwen opencode codex bridge-login shell test
