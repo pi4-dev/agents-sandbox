@@ -1,0 +1,24 @@
+# Codex (as-codex) on your ChatGPT subscription: system configuration, used instead of your
+# codex/config.toml with compose.codex-chatgpt.yaml, read-only at /etc/codex/config.toml.
+# Defaults: the agent's ~/.codex/config.toml may change them (e.g. the model, which Codex
+# otherwise picks for your plan; or /model in the session), requirements.chatgpt.toml not.
+
+model_provider = "openai"
+forced_login_method = "chatgpt"
+# the login (auth.json) in CODEX_HOME, codex/data/home/.codex on the host: no keyring here
+cli_auth_credentials_store = "file"
+
+# the container is the boundary, as in the LiteLLM mode (config.toml.example)
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+
+# nothing of its own on the network: no web search, no update check, no usage analytics
+# (backend-api/codex/analytics-events, which Squid refuses as well), no feedback upload
+web_search = "disabled"
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false

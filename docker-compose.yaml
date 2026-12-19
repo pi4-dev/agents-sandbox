@@ -478,6 +478,8 @@ services:
         ${LLM_EGRESS_SUBNET:?set it in .env (see .env.example)} ${SQUID_LOCALNET_EXTRA:-}
       # only the as-net-litellm-egress leg (LiteLLM) may reach squid/conf/llm_api_domains.txt
       SQUID_LITELLM_NET: ${LLM_EGRESS_SUBNET}
+      # the agents' leg (as-net-blind): the only one serving Codex's ChatGPT port (3129)
+      SQUID_BLIND_NET: ${BLIND_SUBNET}
       # only the as-net-headroom-egress leg (as-headroom) may reach squid/conf/headroom_domains.txt
       SQUID_HEADROOM_NET: ${HEADROOM_EGRESS_SUBNET:?set it in .env (see .env.example)}
       # Squid resolves internet names itself, over its VLAN leg (dns_nameservers);

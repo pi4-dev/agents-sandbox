@@ -23,6 +23,7 @@ ERRORS_DIR=$REPO/squid/errors
 BLIND_NET=172.31.250.0/24  # BLIND_SUBNET in .env.example
 LLM_NET=172.31.251.0/24    # LLM_EGRESS_SUBNET: LiteLLM <-> Squid only
 CLIENT_IP=172.31.250.130   # agent address inside localnet (as-net-blind)
+BLIND_LEG=172.31.250.2     # Squid's own address on as-net-blind (the agents' leg)
 LLM_LEG=172.31.251.2       # Squid's own address on as-net-litellm-egress
 LITELLM_IP=172.31.251.10   # LiteLLM on as-net-litellm-egress: the only client of llm_api_domains.txt
 HR_NET=172.31.252.0/24     # HEADROOM_EGRESS_SUBNET: as-headroom <-> Squid only
@@ -36,7 +37,7 @@ NAMES=(api.anthropic.com claude.ai claude.com platform.claude.com statsig.anthro
        objects.githubusercontent.com ftp.pl.debian.org security.debian.org evil.example.com
        openrouter.ai llm.lan.internal pypi.org files.pythonhosted.org upload.pypi.org
        huggingface.co cdn-lfs.hf.co cas-bridge.xethub.hf.co openaipublic.blob.core.windows.net models.opencode.ai
-       api.openai.com chatgpt.com)
+       api.openai.com chatgpt.com auth.openai.com ab.chatgpt.com)
 
 [ "$(id -u)" = 0 ] || { echo "run-acl-tests: run as root" >&2; exit 2; }
 
@@ -52,6 +53,7 @@ cleanup() {
   if [ -n "$BAD_PID" ]; then kill "$BAD_PID" 2>/dev/null || true; fi
   if [ -n "$LAN_PID" ]; then kill "$LAN_PID" 2>/dev/null || true; fi
   ip addr del "$CLIENT_IP/32" dev lo 2>/dev/null || true
+  ip addr del "$BLIND_LEG/32" dev lo 2>/dev/null || true
   ip addr del "$OUTSIDE_IP/32" dev lo 2>/dev/null || true
   ip addr del "$LITELLM_IP/32" dev lo 2>/dev/null || true
   ip addr del "$LLM_LEG/32" dev lo 2>/dev/null || true
@@ -66,7 +68,9 @@ mkdir -p "$W/etc/conf" "$W/etc/errors" "$W/etc/ssl" "$W/lib" "$W/log"
 printf '%s\n' "$BLIND_NET" "$LLM_NET" >"$W/lib/localnet.txt"  # what entrypoint.sh writes from SQUID_LOCALNET
 echo "$LLM_NET" >"$W/lib/litellm_net.txt"                     # ... from SQUID_LITELLM_NET
 echo "$HR_NET" >"$W/lib/headroom_net.txt"                     # ... from SQUID_HEADROOM_NET
+echo "$BLIND_NET" >"$W/lib/blind_net.txt"                     # ... from SQUID_BLIND_NET
 echo "dns_nameservers 127.0.0.1" >"$W/lib/dns.conf"            # ... from SQUID_DNS_UPSTREAM
+echo "# off" >"$W/lib/codex.conf"                               # ... SQUID_CODEX_CHATGPT unset (parsed below)
 if [ $EXAMPLES = 1 ]; then
   for f in "$CONF_DIR"/*.example; do cp "$f" "$W/etc/conf/$(basename "${f%.example}")"; done
 else
@@ -119,6 +123,7 @@ chmod 400 "$W/etc/ssl/squid-ca.key"
 chmod -R a+rX "$W/etc" "$W/hosts" "$W/upstream-ca.crt"
 
 ip addr add "$CLIENT_IP/32" dev lo 2>/dev/null || true
+ip addr add "$BLIND_LEG/32" dev lo 2>/dev/null || true
 ip addr add "$OUTSIDE_IP/32" dev lo 2>/dev/null || true
 ip addr add "$LITELLM_IP/32" dev lo 2>/dev/null || true
 ip addr add "$LLM_LEG/32" dev lo 2>/dev/null || true
@@ -135,6 +140,12 @@ python3 "$REPO/tests/squid/upstream.py" --addr 127.0.0.1 --http-port 8000 --http
   --cert "$W/upstream.crt" --key "$W/upstream.key" &
 LAN_PID=$!
 
+squid -k parse -f "$CONF" >"$W/log/parse.log" 2>&1 || { cat "$W/log/parse.log"; exit 1; }
+echo "PASS  squid.conf parses with the Codex ChatGPT port off"
+# the port entrypoint.sh writes with SQUID_CODEX_CHATGPT=1, taken from it verbatim
+sed -n "/^  cat >\/var\/lib\/squid\/codex.conf <<'EOF_CODEX'/,/^EOF_CODEX/p" "$REPO/squid/entrypoint.sh" | sed '1d;$d' \
+  | sed "s#/etc/squid/#$W/etc/#g" >"$W/lib/codex.conf"
+grep -q '^http_port 3129 name=codex ssl-bump' "$W/lib/codex.conf" || { echo "FAIL  entrypoint.sh: no Codex port to test"; exit 1; }
 squid -k parse -f "$CONF" >"$W/log/parse.log" 2>&1 || { cat "$W/log/parse.log"; exit 1; }
 squid -N -f "$CONF" >"$W/log/stderr.log" 2>&1 &
 SQUID_PID=$!
@@ -156,11 +167,12 @@ fi
 
 # check <allow|deny> <name> <method> <url> [extra curl args]
 # PROXY_ADDR: the Squid address the client connects to (default: the as-net-blind leg)
+# PROXY_PORT: its port (default 3128; 3129 is Codex's ChatGPT port)
 check() {
   local expect=$1 name=$2 method=$3 url=$4 out code got data=()
   shift 4
   case $method in POST|PUT|PATCH) data=(--data x) ;; esac
-  out=$(curl -sS --path-as-is --max-time 10 --proxy "http://${PROXY_ADDR:-127.0.0.1}:3128" --noproxy '' \
+  out=$(curl -sS --path-as-is --max-time 10 --proxy "http://${PROXY_ADDR:-$BLIND_LEG}:${PROXY_PORT:-3128}" --noproxy '' \
           --cacert "$W/etc/ssl/squid-ca.crt" --interface "$CLIENT_IP" \
           -X "$method" "${data[@]}" -o - -w '\n%{http_code}' "$@" "$url" 2>&1) || true
   code=${out##*$'\n'}
@@ -195,6 +207,35 @@ check deny  "opencode.ai itself (updates, share)"  GET    https://opencode.ai/up
 check deny  "OpenAI API (Codex without LiteLLM)"   POST   https://api.openai.com/v1/responses
 check deny  "ChatGPT (Codex login, remote control)" GET   https://chatgpt.com/backend-api/codex/responses
 check deny  "Codex announcement tips (openai org)" GET    https://raw.githubusercontent.com/openai/codex/main/announcement_tip.toml
+check deny  "Codex paths of chatgpt.com on 3128"   POST   https://chatgpt.com/backend-api/codex/responses
+check deny  "Codex login on 3128"                  POST   https://auth.openai.com/oauth/token
+# Codex on a ChatGPT subscription: port 3129 (only as-codex-net's firewall lets it through)
+PROXY_PORT=3129 check allow "3129: Codex model (backend-api/codex)"  POST https://chatgpt.com/backend-api/codex/responses
+PROXY_PORT=3129 check allow "3129: Codex models list"                GET  'https://chatgpt.com/backend-api/codex/models?client_version=0.177.4'
+PROXY_PORT=3129 check allow "3129: account check (backend-api/wham)" GET  https://chatgpt.com/backend-api/wham/accounts/check
+PROXY_PORT=3129 check allow "3129: device-code login (usercode)"     POST https://auth.openai.com/api/accounts/deviceauth/usercode
+PROXY_PORT=3129 check allow "3129: device-code login (token)"        POST https://auth.openai.com/api/accounts/deviceauth/token
+PROXY_PORT=3129 check allow "3129: token refresh"                    POST https://auth.openai.com/oauth/token
+PROXY_PORT=3129 check allow "3129: the usual allowlist too"          GET  https://api.anthropic.com/v1/models
+PROXY_PORT=3129 check deny  "3129: Codex analytics events"           POST https://chatgpt.com/backend-api/codex/analytics-events/events
+PROXY_PORT=3129 check deny  "3129: statsig bootstrap"                GET  https://chatgpt.com/backend-api/wham/statsig/bootstrap
+PROXY_PORT=3129 check deny  "3129: ChatGPT conversations"            POST https://chatgpt.com/backend-api/conversation
+PROXY_PORT=3129 check deny  "3129: ChatGPT files upload"             POST https://chatgpt.com/backend-api/files
+PROXY_PORT=3129 check deny  "3129: dot segment out of codex/"        POST https://chatgpt.com/backend-api/codex/../conversation
+PROXY_PORT=3129 check deny  "3129: encoded dot segment"              POST https://chatgpt.com/backend-api/codex/%2e%2e/conversation
+PROXY_PORT=3129 check deny  "3129: encoded slash"                    POST https://chatgpt.com/backend-api/codex%2F..%2Fconversation
+PROXY_PORT=3129 check deny  "3129: backslash"                        POST 'https://chatgpt.com/backend-api/codex/..\conversation'
+PROXY_PORT=3129 check deny  "3129: chatgpt.com front page"           GET  https://chatgpt.com/
+PROXY_PORT=3129 check deny  "3129: other auth.openai.com path"       GET  https://auth.openai.com/api/accounts/me
+PROXY_PORT=3129 check deny  "3129: usercode lookalike"               POST https://auth.openai.com/api/accounts/deviceauth/usercode.evil
+PROXY_PORT=3129 check deny  "3129: ab.chatgpt.com (telemetry)"       POST https://ab.chatgpt.com/otlp/v1/metrics
+PROXY_PORT=3129 check deny  "3129: api.openai.com (API keys)"        POST https://api.openai.com/v1/responses
+PROXY_PORT=3129 check deny  "3129: chatgpt.com over plain http"      GET  http://chatgpt.com/backend-api/codex/models
+PROXY_PORT=3129 check deny  "3129: not on any list"                  GET  https://evil.example.com/
+# the codex port serves only the agents' leg: not LiteLLM's (in localnet) nor Headroom's
+PROXY_ADDR=$LLM_LEG PROXY_PORT=3129 check deny "3129 on LiteLLM's leg -> Codex"  GET https://chatgpt.com/backend-api/codex/models --interface "$LITELLM_IP"
+PROXY_ADDR=$HR_LEG  PROXY_PORT=3129 check deny "3129 on Headroom's leg -> Codex" GET https://chatgpt.com/backend-api/codex/models --interface "$HEADROOM_IP"
+PROXY_ADDR=127.0.0.1 PROXY_PORT=3129 check deny "3129 off the agents' leg (e.g. the VLAN's) -> Codex" GET https://chatgpt.com/backend-api/codex/models
 check deny  "domain not on allowlist (https)"      GET    https://evil.example.com/
 check deny  "domain not on allowlist (http)"       GET    http://evil.example.com/
 check deny  "Host header differs from CONNECT"     GET    https://api.anthropic.com/ -H "Host: evil.example.com"

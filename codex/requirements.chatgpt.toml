@@ -1,0 +1,23 @@
+# Codex (as-codex) on your ChatGPT subscription: requirements the agent cannot change.
+# Used instead of requirements.toml with compose.codex-chatgpt.yaml, read-only at
+# /etc/codex/requirements.toml (README, "Codex on a ChatGPT subscription").
+
+# the only model provider: OpenAI's built-in one, signed in with ChatGPT (codex login
+# --device-auth, `make codex-login`); no API key login, no LiteLLM, no other provider
+allowed_model_providers = ["openai"]
+allowed_login_methods = ["chatgpt"]
+
+# no web search: with ChatGPT it would work, OpenAI fetching pages for the agent, a way
+# around Squid's allowlist
+allowed_web_search_modes = ["disabled"]
+
+# no remote control of a session (the ChatGPT apps), no browser or computer use
+allow_remote_control = false
+allow_browser_and_computer_use = false
+
+# no plugins or apps: the curated plugin catalog, plugin and connector (MCP) calls to
+# chatgpt.com
+[features]
+plugins = false
+remote_plugin = false
+apps = false

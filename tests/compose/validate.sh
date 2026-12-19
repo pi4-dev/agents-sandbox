@@ -31,9 +31,10 @@ printf 'CLAUDE_QWEN_MODEL=qwen-test\nCLAUDE_QWEN_CONTEXT_TOKENS=131072\n' >>.env
 export COMPOSE_PROFILES='*'
 docker compose config --format json >config.json
 docker compose -f docker-compose.yaml -f compose.hermes-privileged.yaml config --format json >privileged.json
+docker compose -f docker-compose.yaml -f compose.codex-chatgpt.yaml config --format json >chatgpt.json
 COMPOSE_PROFILES=$(sed -nE 's/^COMPOSE_PROFILES=(.*)/\1/p' .env.example) docker compose config --format json >default.json
 
-python3 - config.json privileged.json core.json default.json <<'EOF'
+python3 - config.json privileged.json core.json default.json chatgpt.json <<'EOF'
 import json
 import re
 import sys
@@ -42,6 +43,7 @@ cfg = json.load(open(sys.argv[1]))
 priv = json.load(open(sys.argv[2]))
 core_cfg = json.load(open(sys.argv[3]))
 default_cfg = json.load(open(sys.argv[4]))
+chatgpt_cfg = json.load(open(sys.argv[5]))
 svc = cfg["services"]
 env = {}
 failures = []
@@ -494,6 +496,48 @@ check(ccfg.get("model_provider") == "litellm" and ccfg.get("model") and isinstan
 check(ccfg.get("web_search") == "disabled" and ccfg.get("check_for_update_on_startup") is False
       and ccfg.get("analytics", {}).get("enabled") is False and ccfg.get("feedback", {}).get("enabled") is False,
       "codex/config.toml: no web search, update check, analytics or feedback upload")
+
+# --- compose.codex-chatgpt.yaml: opt-in Codex on the user's ChatGPT plan ---
+cg = chatgpt_cfg["services"]
+cgx, cgxe = cg["as-codex"], cg["as-codex"].get("environment") or {}
+cg_mounts = {v["target"]: v for v in cgx.get("volumes", [])}
+check("SQUID_CODEX_CHATGPT" not in env["as-squid"] and "3129" not in env["as-codex-net"].get("ALLOW_OUT", ""),
+      "as-squid: no Codex ChatGPT port by default")
+check(env["as-squid"].get("SQUID_BLIND_NET") == nets["as-net-blind"]["ipam"]["config"][0]["subnet"],
+      "as-squid: the agents' leg (as-net-blind) is the only one serving the codex port")
+check((cg["as-squid"].get("environment") or {}).get("SQUID_CODEX_CHATGPT") == "1",
+      "compose.codex-chatgpt.yaml: opens Squid's codex port (3129)")
+check((cg["as-codex-net"].get("environment") or {}).get("ALLOW_OUT") == "tcp:proxy.as.internal:3129 tcp:zenoh.as.internal:7447",
+      "compose.codex-chatgpt.yaml: as-codex-net out only to the codex port and the bus (no as-llm-gw)")
+check(all(cgxe.get(k) == "http://proxy.as.internal:3129" for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"))
+      and cgxe.get("NO_PROXY") == cxe.get("NO_PROXY"),
+      "compose.codex-chatgpt.yaml: Codex uses the codex port, NO_PROXY unchanged")
+check(cg_mounts.get("/etc/codex/config.toml", {}).get("source", "").endswith("/codex/config.chatgpt.toml")
+      and cg_mounts["/etc/codex/config.toml"].get("read_only") is True
+      and cg_mounts.get("/etc/codex/requirements.toml", {}).get("source", "").endswith("/codex/requirements.chatgpt.toml")
+      and cg_mounts["/etc/codex/requirements.toml"].get("read_only") is True
+      and sorted(t2 for t2 in cg_mounts if t2.startswith("/etc/codex")) == ["/etc/codex/config.toml", "/etc/codex/requirements.toml"],
+      "compose.codex-chatgpt.yaml: the ChatGPT config and requirements read-only in /etc/codex, nothing else")
+check({k: v for k, v in cg.items() if k not in ("as-squid", "as-codex-net", "as-codex")}
+      == {k: v for k, v in svc.items() if k not in ("as-squid", "as-codex-net", "as-codex")},
+      "compose.codex-chatgpt.yaml: changes nothing but as-squid, as-codex-net and as-codex")
+check({k: v for k, v in cgx.items() if k not in ("environment", "volumes")}
+      == {k: v for k, v in cx.items() if k not in ("environment", "volumes")},
+      "compose.codex-chatgpt.yaml: as-codex keeps its hardening, network and image")
+greq = tomllib.load(open("codex/requirements.chatgpt.toml", "rb"))
+check(greq.get("allowed_model_providers") == ["openai"] and "model_providers" not in greq
+      and greq.get("allowed_login_methods") == ["chatgpt"],
+      "codex/requirements.chatgpt.toml: OpenAI's provider with ChatGPT login only (no API key)")
+check(greq.get("allowed_web_search_modes") == ["disabled"] and greq.get("allow_remote_control") is False
+      and greq.get("allow_browser_and_computer_use") is False
+      and greq.get("features") == creq.get("features") and all(v is False for v in greq.get("features", {}).values()),
+      "codex/requirements.chatgpt.toml: no web search, remote control, browser, plugins or apps")
+gcfg = tomllib.load(open("codex/config.chatgpt.toml", "rb"))
+check(gcfg.get("model_provider") == "openai" and gcfg.get("forced_login_method") == "chatgpt"
+      and gcfg.get("cli_auth_credentials_store") == "file"
+      and gcfg.get("web_search") == "disabled" and gcfg.get("check_for_update_on_startup") is False
+      and gcfg.get("analytics", {}).get("enabled") is False and gcfg.get("feedback", {}).get("enabled") is False,
+      "codex/config.chatgpt.toml: ChatGPT login, no web search, update check, analytics or feedback upload")
 
 # --- as-headroom: compression between as-llm-gw and LiteLLM ---
 hr, hre = svc["as-headroom"], env["as-headroom"]

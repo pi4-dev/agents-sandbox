@@ -117,6 +117,7 @@ Default policy in both directions: **drop and log**.
 | admin network | ingress `.99:4000` (LiteLLM API and `/ui`) | the UI login is the master key |
 | admin network | ingress `.99:9119` (Hermes dashboard) | Caddy also checks `HERMES_DASHBOARD_ALLOW_FROM` |
 | `SQUID_LOCALNET_EXTRA` (empty by default; e.g. `192.168.100.0/24`) | Squid `.101:3128` | only if that network really uses the proxy; Squid admits only what `.env` lists |
+| nobody | Squid `.101:3129` (Codex's ChatGPT port, `compose.codex-chatgpt.yaml` only) | served only on Squid's `as-net-blind` leg; refused from the VLAN anyway |
 | nobody | anything else | the services in `as-net-blind` are not on the VLAN at all |
 
 ### The router itself

@@ -52,6 +52,12 @@ active() {
   [ $mode = examples ] && return 0
   [[ ",${profiles// /}," == *",$1,"* || ",${profiles// /}," == *",*,"* ]]
 }
+# compose.codex-chatgpt.yaml in COMPOSE_FILE: Codex on the ChatGPT plan, not on LiteLLM
+codex_chatgpt=no
+if [ $mode = local ]; then
+  if [ -n "${COMPOSE_FILE+set}" ]; then cf=$COMPOSE_FILE; elif [ -f .env ]; then cf=$(get .env COMPOSE_FILE); else cf=; fi
+  if [[ ":${cf:-}:" == *":compose.codex-chatgpt.yaml:"* ]] && active codex; then codex_chatgpt=yes; fi
+fi
 # keys whose placeholders do not matter while their profile is off
 skip_key() { [[ $1 == CLAUDE_QWEN_* ]] && ! active qwen; }
 
@@ -88,7 +94,10 @@ if [ $mode = examples ]; then scan opencode/opencode.jsonc.example yes
 elif [ -f opencode/opencode.jsonc ] && active opencode; then scan opencode/opencode.jsonc no; fi
 # codex/config.toml: the same for Codex (CHANGE_ME_CODEX_MODEL), needed with its profile
 if [ $mode = examples ]; then scan codex/config.toml.example yes
-elif [ -f codex/config.toml ] && active codex; then scan codex/config.toml no; fi
+elif [ -f codex/config.toml ] && active codex && [ $codex_chatgpt = no ]; then scan codex/config.toml no; fi
+if [ $codex_chatgpt = yes ] && [ -f squid/conf/squid.conf ] && ! grep -qE '^[[:space:]]*include[[:space:]]+/var/lib/squid/codex\.conf' squid/conf/squid.conf; then
+  err "squid/conf/squid.conf: no 'include /var/lib/squid/codex.conf' (compose.codex-chatgpt.yaml needs it; diff -u squid/conf/squid.conf squid/conf/squid.conf.example)"
+fi
 
 # --- local configuration: your copies of the config *.example files ---
 if [ $mode = local ]; then
@@ -275,7 +284,8 @@ if [ $mode = local ] && [ -f .env ]; then
   fi
   # Codex: its model (codex/config.toml) likewise
   cx_model=$(sed -nE 's#^[[:space:]]*model[[:space:]]*=[[:space:]]*"([^"]+)".*#\1#p' codex/config.toml 2>/dev/null | head -n1 || true)
-  if active codex && [ -f codex/config.toml ]; then
+  if [ $codex_chatgpt = yes ]; then cx_model=; fi   # Codex picks the model of your plan
+  if active codex && [ $codex_chatgpt = no ] && [ -f codex/config.toml ]; then
     if [ -z "$cx_model" ]; then
       err "codex/config.toml: no model = \"<model_name>\" (the codex profile needs it)"
     elif [[ $cx_model != CHANGE_ME* ]] && ! printf '%s\n' "${names[@]}" | grep -qxF -- "$cx_model"; then
@@ -283,7 +293,7 @@ if [ $mode = local ] && [ -f .env ]; then
     fi
   fi
   for m in "${off_models[@]}"; do
-    if active codex && [ "${m%%:*}" = "$cx_model" ]; then
+    if active codex && [ -n "$cx_model" ] && [ "${m%%:*}" = "$cx_model" ]; then
       echo "check-env: warning: Codex's model ${m%%:*} comes from profile ${m#*:}, which is off; LiteLLM does not offer it" >&2
     fi
     if active opencode && [ "${m%%:*}" = "$oc_model" ]; then
@@ -435,7 +445,7 @@ done
 
 # --- addresses live only in .env and squid/conf/lan.hosts; everything else uses names ---
 ipv4='([0-9]{1,3}\.){3}[0-9]{1,3}'
-for f in "${present[@]}" proxy.env docker-compose.yaml compose.hermes-privileged.yaml hermes/config.yaml* hermes/managed.env* opencode/opencode.jsonc* codex/config.toml* codex/requirements.toml zenoh/conf/* \
+for f in "${present[@]}" proxy.env docker-compose.yaml compose.hermes-privileged.yaml compose.codex-chatgpt.yaml hermes/config.yaml* hermes/managed.env* opencode/opencode.jsonc* codex/config.toml* codex/config.chatgpt.toml codex/requirements*.toml zenoh/conf/* \
          litellm/litellm-config.yaml litellm/models/*.yaml dns/Corefile ingress/Caddyfile ingress/dashboard.html squid/conf/* \
          claude-main/policy/*; do
   [ -f "$f" ] || continue

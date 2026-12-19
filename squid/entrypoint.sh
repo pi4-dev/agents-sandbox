@@ -28,9 +28,26 @@ printf '%s\n' "$SQUID_LITELLM_NET" >/var/lib/squid/litellm_net.txt
 # as-headroom's network (as-net-headroom-egress): the only leg allowed to reach headroom_domains.txt
 : "${SQUID_HEADROOM_NET:?entrypoint: SQUID_HEADROOM_NET is not set}"
 printf '%s\n' "$SQUID_HEADROOM_NET" >/var/lib/squid/headroom_net.txt
+# the agents' network (as-net-blind): the only leg that serves the codex port below
+: "${SQUID_BLIND_NET:?entrypoint: SQUID_BLIND_NET is not set}"
+printf '%s\n' "$SQUID_BLIND_NET" >/var/lib/squid/blind_net.txt
 # resolvers for internet names (Squid asks them directly, over its VLAN leg)
 : "${SQUID_DNS_UPSTREAM:?entrypoint: SQUID_DNS_UPSTREAM is not set}"
 echo "dns_nameservers $SQUID_DNS_UPSTREAM" >/var/lib/squid/dns.conf
+# Codex on a ChatGPT subscription (compose.codex-chatgpt.yaml): a second port, 3129, which
+# only as-codex-net's firewall lets through; on it, and only there, squid.conf allows the
+# Codex paths of chatgpt.com and auth.openai.com (codex_chatgpt_*.txt). Off: no such port.
+if [ "${SQUID_CODEX_CHATGPT:-0}" = 1 ]; then
+  cat >/var/lib/squid/codex.conf <<'EOF_CODEX'
+http_port 3129 name=codex ssl-bump \
+    tls-cert=/etc/squid/ssl/squid-ca.crt \
+    tls-key=/etc/squid/ssl/squid-ca.key \
+    generate-host-certificates=on \
+    dynamic_cert_mem_cache_size=16MB
+EOF_CODEX
+else
+  echo "# Codex ChatGPT port off (SQUID_CODEX_CHATGPT is not 1)" >/var/lib/squid/codex.conf
+fi
 
 # 3. Log directory
 mkdir -p /var/log/squid

@@ -466,6 +466,35 @@ admitted() { [ -n "$1" ] && [[ $1 != *TCP_DENIED* ]]; }   # a logged request tha
 check "LAN host in SQUID_LOCALNET_EXTRA -> Squid passes the ACLs" admitted "$line"
 check "LAN host not in SQUID_LOCALNET_EXTRA -> denied" grep -q TCP_DENIED/403 <<<"$(lan_proxy $LAN_OTHER_IP)"
 
+# --- compose.codex-chatgpt.yaml: Squid's Codex port 3129, through as-codex-net only. The
+# paths on it are checked in tests/squid/run-acl-tests.sh; here: who reaches the port.
+via() { # via <container> <port> <url>: status through Squid's port on as-net-blind
+  docker exec "$1" curl -sk -o /dev/null -w '%{http_code}' --max-time 45 -x "http://proxy.as.internal:$2" "$3" || true
+}
+healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" = healthy ]; }
+CX=https://chatgpt.com/backend-api/codex/models
+got=$(via as-codex-net 3129 $CX)
+check "default: no Codex port on Squid (got $got)" test "$got" = 000
+COMPOSE_FILE=$COMPOSE_FILE:compose.codex-chatgpt.yaml docker compose up -d --no-deps as-squid as-codex-net >/dev/null 2>&1
+for _ in $(seq 1 60); do healthy as-squid && healthy as-codex-net && break; sleep 1; done
+got=$(via as-codex-net 3129 $CX)
+check "ChatGPT mode: Codex -> chatgpt.com on 3129 passes Squid's ACL (503: no DNS here; got $got)" test "$got" = 503
+got=$(via as-codex-net 3129 https://evil.example.com/)
+check "ChatGPT mode: Codex -> a host on no list on 3129 -> 403 (got $got)" test "$got" = 403
+got=$(via as-codex-net 3128 $CX)
+check "ChatGPT mode: Codex -> chatgpt.com on 3128 -> 403 (got $got)" test "$got" = 403
+got=$(status as-codex-net http://llm.as.internal:4000/v1/models)
+check "ChatGPT mode: Codex -> as-llm-gw is dropped (got $got)" test "$got" = 000
+for sc in as-opencode-net as-hermes-net as-claude-net; do
+  got=$(via $sc 3129 $CX)
+  check "ChatGPT mode: $sc -> Squid's Codex port is dropped (got $got)" test "$got" = 000
+done
+# (Squid bumps the refused CONNECT and answers the request inside with 403; an admitted one
+# would be 503 here, as for as-codex-net above)
+got=$(docker run --rm --network "$VLAN" --ip "$LAN_PROXY_IP" "$NETSHOOT" curl -sk --max-time 45 -o /dev/null \
+        -w '%{http_code}' -x "http://$(envval PROXY_IP):3129" $CX || true)
+check "ChatGPT mode: LAN host in SQUID_LOCALNET_EXTRA -> the Codex port -> 403, not its leg (got $got)" test "$got" = 403
+
 if [ "$FAIL" -gt 0 ]; then
   docker compose ps -a
   docker compose logs --tail 20 as-squid as-ingress as-dns as-netshoot-net as-hermes-net

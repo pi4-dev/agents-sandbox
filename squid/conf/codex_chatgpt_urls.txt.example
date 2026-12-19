@@ -1,0 +1,8 @@
+# Codex on a ChatGPT subscription: the paths Codex 0.177 uses on codex_chatgpt_domains.txt,
+# only on Squid's port 3129 (as-codex-net). squid.conf refuses analytics-events and statsig
+# under them, and dot segments, encoded slashes, dots and backslashes in any path.
+# the model (backend-api/codex/responses), models list, usage, account and workspace checks
+^https://chatgpt\.com/backend-api/(codex|wham)/
+# login with a device code (codex login --device-auth), token refresh, logout
+^https://auth\.openai\.com/api/accounts/deviceauth/(usercode|token)(\?|$)
+^https://auth\.openai\.com/oauth/(token|revoke)(\?|$)

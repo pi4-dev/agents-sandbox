@@ -76,6 +76,10 @@ codex: ## Codex in its terminal UI (as-codex); e.g. ARGS='exec "Explain this rep
 	$(call running,as-codex,codex)
 	$(COMPOSE) exec as-codex codex $(ARGS)
 
+codex-login: ## Log Codex in with your ChatGPT account (compose.codex-chatgpt.yaml): a device code to enter in a browser
+	$(call running,as-codex,codex)
+	$(COMPOSE) exec as-codex codex login --device-auth
+
 bridge-login: ## Log the bridge (as-claude-bridge) in again: Claude Code, then /login (or /logout first)
 	mkdir -p claude-bridge/home/.claude
 	$(COMPOSE) run --rm -it as-claude-bridge claude
@@ -99,4 +103,4 @@ test: ## Static checks of CI: shellcheck (if installed), secrets, env examples, 
 	tests/compose/validate.sh
 	python3 -m json.tool claude-main/policy/managed-settings.json >/dev/null
 
-.PHONY: help setup check up down restart ps logs squid-reload claude qwen opencode codex bridge-login shell test
+.PHONY: help setup check up down restart ps logs squid-reload claude qwen opencode codex codex-login bridge-login shell test

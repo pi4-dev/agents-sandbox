@@ -11,6 +11,9 @@ http_port 3128 ssl-bump \
     tls-key=/etc/squid/ssl/squid-ca.key \
     generate-host-certificates=on \
     dynamic_cert_mem_cache_size=16MB
+# Codex's ChatGPT port (3129, name=codex): entrypoint.sh writes it here only with
+# SQUID_CODEX_CHATGPT=1 (compose.codex-chatgpt.yaml); otherwise the file is empty
+include /var/lib/squid/codex.conf
 sslcrtd_program /usr/lib/squid/security_file_certgen -s /var/lib/squid/ssl_db -M 16MB
 sslcrtd_children 5
 
@@ -39,6 +42,9 @@ acl litellm_src src     "/var/lib/squid/litellm_net.txt"
 # headroom_domains.txt (Hugging Face models) and nothing else; not in localnet
 acl headroom_leg localip "/var/lib/squid/headroom_net.txt"
 acl headroom_src src     "/var/lib/squid/headroom_net.txt"
+# the agents' leg (as-net-blind, BLIND_SUBNET): Codex's ChatGPT port is served only there,
+# not on the VLAN leg (SQUID_LOCALNET_EXTRA clients) nor LiteLLM's or Headroom's
+acl blind_leg localip "/var/lib/squid/blind_net.txt"
 acl SSL_ports port 443
 acl Safe_ports port 80 443
 acl CONNECT method CONNECT
@@ -54,6 +60,16 @@ acl llm_api      dstdomain -n "/etc/squid/conf/llm_api_domains.txt"
 # LAN hosts from lan.hosts: LiteLLM only, any port (local LLM servers rarely run on 80/443)
 acl lan_hosts    dstdomain -n .lan.internal
 acl headroom_dl  dstdomain -n "/etc/squid/conf/headroom_domains.txt"
+# Codex on a ChatGPT subscription: only requests that arrived on port 3129 (codex_port),
+# which no firewall sidecar but as-codex-net's lets through, on the agents' leg (blind_leg).
+# Hosts and the Codex paths on
+# them; telemetry and path tricks (dot segments, encoded slashes or dots, backslashes) that
+# the server could resolve to another path are refused.
+acl codex_port      myportname codex
+acl codex_chatgpt   dstdomain -n "/etc/squid/conf/codex_chatgpt_domains.txt"
+acl codex_urls      url_regex -i "/etc/squid/conf/codex_chatgpt_urls.txt"
+acl codex_telemetry url_regex -i ^https://chatgpt\.com/backend-api/(codex|wham)/(analytics-events|statsig)(/|\?|$)
+acl codex_pathtrick url_regex -i ^https?://[^/]+/([^?]*/)?\.\.?(/|\?|$) ^https?://[^/]+/[^?]*(%2e|%2f|%5c|\\)
 
 acl write_methods method POST PUT PATCH DELETE
 
@@ -85,11 +101,14 @@ http_access deny CONNECT !SSL_ports
 # tunnel setup (enforcement below, after the bump)
 http_access allow localnet CONNECT full_domains
 http_access allow localnet CONNECT path_domains
+http_access allow localnet blind_leg codex_port CONNECT codex_chatgpt
 http_access allow litellm_leg litellm_src CONNECT llm_api
 http_access allow headroom_leg headroom_src CONNECT headroom_dl
 
 # decrypted / plaintext requests: enforce Host, URL and method
 http_access deny  denied_urls
+http_access deny  codex_port codex_chatgpt codex_telemetry
+http_access deny  codex_port codex_chatgpt codex_pathtrick
 http_access deny  localnet api_github   write_methods
 http_access deny  localnet github_web   write_methods !git_fetch
 http_access deny  localnet npm_registry write_methods !npm_audit
@@ -98,6 +117,7 @@ http_access deny  localnet opencode_catalog write_methods
 http_access deny  headroom_src write_methods
 http_access allow localnet !CONNECT full_domains
 http_access allow localnet !CONNECT path_domains allowed_urls
+http_access allow localnet blind_leg codex_port !CONNECT codex_chatgpt codex_urls
 http_access allow litellm_leg litellm_src !CONNECT llm_api
 http_access allow headroom_leg headroom_src !CONNECT headroom_dl
 http_access deny all

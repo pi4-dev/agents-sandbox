@@ -1,0 +1,32 @@
+# Opt-in: Codex (as-codex) on your ChatGPT subscription instead of a LiteLLM model.
+#
+#   COMPOSE_FILE=docker-compose.yaml:compose.codex-chatgpt.yaml in .env, then make up and
+#   make codex-login (once; the login stays in codex/data/home/.codex/auth.json)
+#
+# Codex then talks to chatgpt.com and auth.openai.com through Squid's port 3129, which only
+# as-codex-net's firewall lets through and on which only the Codex paths are allowed
+# (squid/conf/codex_chatgpt_*.txt). No LiteLLM for it. The agent can read its own login
+# token, and what it sends to chatgpt.com goes to your account (README, "Codex").
+services:
+  as-squid:
+    environment:
+      SQUID_CODEX_CHATGPT: "1"          # entrypoint.sh opens port 3129 (name=codex)
+
+  as-codex-net:
+    environment:
+      # Squid's Codex port and the bus; not as-llm-gw (no LiteLLM in this mode).
+      # Port 3128 (PROXY_HOST) stays open for the usual allowlist.
+      ALLOW_OUT: >-
+        tcp:proxy.as.internal:3129
+        tcp:zenoh.as.internal:7447
+
+  as-codex:
+    environment:
+      http_proxy: http://proxy.as.internal:3129
+      https_proxy: http://proxy.as.internal:3129
+      HTTP_PROXY: http://proxy.as.internal:3129
+      HTTPS_PROXY: http://proxy.as.internal:3129
+    volumes:
+      # the same targets as in docker-compose.yaml: these replace its LiteLLM files
+      - ./codex/config.chatgpt.toml:/etc/codex/config.toml:ro
+      - ./codex/requirements.chatgpt.toml:/etc/codex/requirements.toml:ro

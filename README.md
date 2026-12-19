@@ -12,7 +12,7 @@ Docker Compose homelab for AI coding agents with a shared LiteLLM API, an HTTPS-
 | `as-claude-bridge`, `as-claude-bridge-net` | `bridge` | OpenAI-compatible bridge (Claude Agent SDK, subscription login) for LiteLLM's `claude-sub` model, independent of the agent: own image with the code read-only, env, directories and firewall (`:9090` from LiteLLM only) ([details](docs/CLAUDE_BRIDGE.md)) |
 | `as-claude-qwen`, `as-claude-qwen-net` | `qwen` | Claude Code on a LiteLLM model (`CLAUDE_QWEN_MODEL`), like Hermes: LiteLLM through `as-llm-gw` with its own key, on the message bus |
 | `as-opencode`, `as-opencode-net` | `opencode` | [opencode](https://opencode.ai) (V2) on a LiteLLM model, like Claude on Qwen: LiteLLM through `as-llm-gw` with its own key, its configuration read-only in opencode's managed scope, on the message bus ([details](#opencode-as-opencode)) |
-| `as-codex`, `as-codex-net` | `codex` | [Codex CLI](https://github.com/openai/codex) on a LiteLLM model, like opencode: the Responses API through `as-llm-gw` with its own key, no OpenAI or ChatGPT login, its provider and limits read-only in `/etc/codex/requirements.toml`, on the message bus ([details](#codex-as-codex)) |
+| `as-codex`, `as-codex-net` | `codex` | [Codex CLI](https://github.com/openai/codex) on a LiteLLM model, like opencode: the Responses API through `as-llm-gw` with its own key, no OpenAI login, its provider and limits read-only in `/etc/codex/requirements.toml`, on the message bus; opt-in: your ChatGPT subscription instead ([details](#codex-as-codex)) |
 | `as-hermes`, `as-hermes-net` | `hermes` | Hermes Agent and its network-namespace firewall |
 | `as-netshoot`, `as-netshoot-net` | `debug` | Network diagnostics: reaches everything in `as-net-blind` on any port and by ping, the sidecar-protected containers included (they admit it with `ALLOW_IN any::netshoot.as.internal`); nothing can connect to it |
 | `as-squid` | core | Central HTTPS proxy and TLS inspection; the only way out of `as-net-blind` |
@@ -31,6 +31,7 @@ Docker Compose homelab for AI coding agents with a shared LiteLLM API, an HTTPS-
 ```text
 docker-compose.yaml            Compose topology and network definitions
 compose.hermes-privileged.yaml Opt-in full-trust (privileged) mode for Hermes
+compose.codex-chatgpt.yaml     Opt-in: Codex on your ChatGPT subscription instead of LiteLLM
 .env.example                   All addressing and optional overrides (copy to .env)
 proxy.env                      Agent proxy variables (by name)
 Makefile                       Shortcuts (`make` lists them): setup, check, up/down, logs, agent sessions, tests
@@ -400,6 +401,54 @@ default `0.177.4`, baked into `agents-sandbox/codex`), profile `codex`, set up l
   `docker compose stop as-codex as-codex-net`. Its LiteLLM key stays registered but unused
   (delete it in the LiteLLM UI if you want).
 
+#### Codex on a ChatGPT subscription (opt-in)
+
+`compose.codex-chatgpt.yaml` runs Codex on your ChatGPT plan (Plus, Pro, Business, …)
+instead of a LiteLLM model. Off by default.
+
+- **Enable:** in `.env`, `COMPOSE_FILE=docker-compose.yaml:compose.codex-chatgpt.yaml`
+  (profile `codex` on; with the Hermes override too, list all three files), then `make up`
+  and once `make codex-login`: Codex prints a URL and a code, which you open and enter in
+  your own browser (device-code login; nothing reaches the container but the token).
+  The login stays in `codex/data/home/.codex/auth.json` and Codex refreshes it. Then
+  `make codex` as usual; Codex picks the model of your plan (`/model` to change it).
+- **What changes:** Squid opens a second port, 3129 (`SQUID_CODEX_CHATGPT=1`), served only
+  on its `as-net-blind` leg. Only on that port does it allow the Codex paths:
+  `chatgpt.com/backend-api/codex/` and `/backend-api/wham/` (the model and the account
+  check) and `auth.openai.com`'s device-code and token endpoints
+  (`squid/conf/codex_chatgpt_*.txt`); telemetry (`analytics-events`, `statsig`,
+  `ab.chatgpt.com`), the rest of ChatGPT (conversations, files), `api.openai.com` and path
+  tricks (dot segments, `%2e`, `%2f`, `%5c`, `\`) are refused. Of the sidecars only
+  `as-codex-net` lets 3129 through, and it no longer reaches `as-llm-gw`.
+  `codex/requirements.chatgpt.toml` allows only OpenAI's provider with ChatGPT login (an
+  API key is refused: *API key login is disabled*), and keeps web search, remote control,
+  browser use, plugins and apps off like the LiteLLM mode. Without the override, 3129 is
+  closed and `chatgpt.com` is refused on 3128 as before.
+- **Your `squid/conf/squid.conf`** needs the new `include /var/lib/squid/codex.conf` and the
+  `codex_*` rules (`diff -u squid/conf/squid.conf squid/conf/squid.conf.example`);
+  `./gen-secrets.sh` creates the two lists. `check-env.sh` fails in this mode without the
+  include, and skips the LiteLLM model checks.
+- **Tested:** `tests/squid/run-acl-tests.sh` (every path above, both ways, and 3129 refused
+  on LiteLLM's, Headroom's and any other leg); `tests/compose/validate.sh`. Codex 0.177.4 with
+  `config.chatgpt.toml` and a stand-in login, through a logging proxy, contacted only
+  `chatgpt.com/backend-api/codex/models` and `/backend-api/wham/*`; device-code login starts at
+  `auth.openai.com/api/accounts/deviceauth/usercode`. A real login and a turn on a plan were
+  not tested here: if Codex needs a path the list refuses, Squid's `access.log` shows the
+  403 (`make logs`), and you can add it to `squid/conf/codex_chatgpt_urls.txt`.
+- **Trade-offs:**
+  - `chatgpt.com` is a channel to your account: what the agent sends there (code, files it
+    read) lands in your OpenAI account, under your plan's data settings, outside LiteLLM's
+    logs, keys and budgets.
+  - The agent can read its own `auth.json` (an OAuth token for your ChatGPT account) and use
+    it with another client, through 3129, on the allowed paths.
+  - Squid's port 3129 can be reached by containers on `as-net-blind` without a firewall
+    sidecar (LiteLLM, Open WebUI, …), as they reach 3128.
+  - Use it for yourself on your own plan; don't share the login or expose this agent to others.
+- **Rollback:** remove `compose.codex-chatgpt.yaml` from `COMPOSE_FILE`, then `make up`
+  (as-squid, as-codex-net and as-codex are recreated). Delete
+  `codex/data/home/.codex/auth.json` to drop the login (and sign out of the device in your
+  ChatGPT settings).
+
 ### Message bus (Zenoh)
 
 `as-zenoh` runs the Zenoh router (`eclipse/zenoh`, `ZENOH_VERSION`, default `1.10.2`) at
@@ -582,6 +631,10 @@ Known limitations:
   `requirements.toml` are read-only, but they bind only that program: the agent can run
   another client (or `curl`) with its LiteLLM key. What holds is the network: its sidecar
   lets it reach only `as-llm-gw`, the bus and Squid, and its key only the client routes.
+- **Codex's ChatGPT mode is a channel to your account** (`compose.codex-chatgpt.yaml`, off by
+  default): the agent can read its OAuth token and reach the Codex paths of `chatgpt.com`
+  on Squid's port 3129; nothing in the stack logs or limits what goes there but Squid's URL
+  log ([details](#codex-on-a-chatgpt-subscription-opt-in)).
 - **Image tags and `CLAUDE_CODE_VERSION` float** unless you pin them in `.env`.
 - **GUIs are plain HTTP.** `as-ingress` serves them without TLS; the Hermes
   dashboard sends basic auth in the clear, and the first Open WebUI signup becomes

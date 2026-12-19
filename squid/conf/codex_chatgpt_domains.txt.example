@@ -1,0 +1,5 @@
+# Codex on a ChatGPT subscription (compose.codex-chatgpt.yaml): hosts reachable only through
+# Squid's port 3129 (as-codex-net), paths limited by codex_chatgpt_urls.txt. Not ab.chatgpt.com
+# (telemetry) and not api.openai.com (API keys, which requirements.chatgpt.toml forbids).
+chatgpt.com
+auth.openai.com
